@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ctypes
 import email
 from email import policy as email_policy
 import imaplib
@@ -8,12 +9,32 @@ import select
 import ssl
 import threading
 import time
+from ctypes import wintypes
 from email.header import decode_header
 from email.utils import parseaddr
 from typing import Any
 
 from . import pc_controls
 from .config import DB_PATH, load_config
+
+
+class _LASTINPUTINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+
+
+def _get_pc_idle_seconds() -> float:
+    """Return seconds since last Windows mouse/keyboard input (0.0 on error).
+    Used to run Turbo 0.8s Gmail NOOP while user is actively at PC, and polite 60s IDLE when away."""
+    try:
+        lii = _LASTINPUTINFO()
+        lii.cbSize = ctypes.sizeof(_LASTINPUTINFO)
+        if ctypes.windll.user32.GetLastInputInfo(ctypes.byref(lii)):
+            tick = ctypes.windll.kernel32.GetTickCount64() & 0xFFFFFFFF
+            elapsed_ms = (tick - lii.dwTime) & 0xFFFFFFFF
+            return elapsed_ms / 1000.0
+    except Exception:
+        pass
+    return 0.0
 
 # Known IMAP servers (auto-detected from email domain so users never have to type server addresses)
 IMAP_HOST_MAP: dict[str, tuple[str, int]] = {
@@ -427,9 +448,14 @@ class EmailOtpWatcher:
         m = re.search(rb"\*\s+(\d+)\s+EXISTS\b", line, re.IGNORECASE)
         return int(m.group(1)) if m else 0
 
-    def _idle_wait(self, conn: imaplib.IMAP4_SSL, timeout_sec: float = 2.0) -> tuple[bool, int, str]:
-        """RFC 2177 IMAP IDLE with a short 2.0s flush heartbeat so Gmail's IDLE batching never causes 15s stalls.
-        Returns (idle_supported, exists_seq_seen, wake_source)."""
+    def _idle_wait(
+        self,
+        conn: imaplib.IMAP4_SSL,
+        timeout_sec: float = 25.0,
+        wake_on_pc_active: bool = False,
+    ) -> tuple[bool, int, str]:
+        """RFC 2177 IMAP IDLE wait. When wake_on_pc_active=True (Gmail away mode), exits promptly
+        if the user returns to their keyboard/mouse so Turbo mode resumes immediately."""
         tag = conn._new_tag()
         conn.send(tag + b" IDLE\r\n")
         exists_seq = 0
@@ -456,6 +482,8 @@ class EmailOtpWatcher:
             deadline = time.time() + timeout_sec
             sock = conn.socket()
             while not self._stop_evt.is_set() and time.time() < deadline:
+                if wake_on_pc_active and _get_pc_idle_seconds() < 90.0:
+                    break
                 remain = min(0.25, max(0.05, deadline - time.time()))
                 has_data = bool(getattr(sock, "pending", lambda: 0)())
                 if not has_data:
@@ -492,6 +520,7 @@ class EmailOtpWatcher:
     def _run_loop(self, addr: str, pwd: str, host: str, port: int) -> None:
         backoff = 2.0
         last_uid = 0
+        is_gmail = "gmail" in host.lower()
         while not self._stop_evt.is_set():
             conn: imaplib.IMAP4_SSL | None = None
             try:
@@ -519,16 +548,30 @@ class EmailOtpWatcher:
                 while not self._stop_evt.is_set():
                     exists_seq = 0
                     wake_source = ""
-                    if idle_supported:
-                        idle_supported, exists_seq, wake_source = self._idle_wait(conn, timeout_sec=2.0)
+                    pc_active = _get_pc_idle_seconds() < 90.0
+
+                    if is_gmail and pc_active:
+                        # Turbo mode on Gmail while user is actively using PC:
+                        # 1 single lightweight NOOP every 0.8s (skips IDLE+DONE 2-RTT overhead -> ~1-2s realtime!)
+                        if self._stop_evt.wait(0.8):
+                            break
+                    elif idle_supported:
+                        # Away mode on Gmail (polite 60s IDLE, wakes instantly when user moves mouse/keyboard)
+                        # or non-Gmail providers (iCloud/QQ/163 push via IDLE)
+                        idle_timeout = 60.0 if is_gmail else (2.5 if pc_active else 60.0)
+                        idle_supported, exists_seq, wake_source = self._idle_wait(
+                            conn,
+                            timeout_sec=idle_timeout,
+                            wake_on_pc_active=is_gmail,
+                        )
                     else:
-                        if self._stop_evt.wait(1.5):
+                        if self._stop_evt.wait(1.0 if pc_active else 10.0):
                             break
 
                     if self._stop_evt.is_set():
                         break
 
-                    # If IDLE timed out quietly, a lightweight NOOP (~50ms) forces Gmail to flush any batched EXISTS!
+                    # Lightweight NOOP (~32 bytes) flushes any batched EXISTS immediately
                     if not exists_seq:
                         conn.untagged_responses.pop("EXISTS", None)
                         conn.noop()
@@ -538,7 +581,7 @@ class EmailOtpWatcher:
                                 v = int(raw_v)
                                 if v > last_exists:
                                     exists_seq = max(exists_seq, v)
-                                    wake_source = "noop_flush"
+                                    wake_source = "turbo_noop" if (is_gmail and pc_active) else "noop_flush"
                             except (TypeError, ValueError):
                                 pass
 
