@@ -118,6 +118,30 @@
           <div class="msg" id="tgMsg"></div>
         </div>
 
+        <div class="card" id="emailOtpCard">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <div>
+              <h2 style="margin:0 0 2px;font-size:17px;">📧 电脑直连邮箱 1 秒抓验证码（无需手机 Mail！）</h2>
+              <div class="sub">Gmail / iCloud / QQ / 163 收到验证码邮件后 1 秒内直接进电脑 <code>Ctrl+V</code> 并弹窗提醒（只读不标已读 · 与短信 60 秒防重）</div>
+            </div>
+            <div id="emailOtpStatus" style="font-size:12px;font-weight:700;color:var(--muted);">未开启</div>
+          </div>
+          <ol style="margin-top:10px;">
+            <li>Gmail 用户点这里生成 1 个 <strong>16 位应用专用密码</strong>（需已开 Google 两步验证，可随时撤销）：
+              <a href="https://myaccount.google.com/apppasswords" target="_blank" style="color:var(--accent);font-weight:600;">myaccount.google.com/apppasswords ↗</a>
+            </li>
+            <li>在下面填入邮箱地址和刚生成的 16 位密码（带空格直接粘贴也行），点<strong>测试并开启</strong>即可！</li>
+          </ol>
+          <input class="input" id="emailOtpAddr" placeholder="邮箱地址（如 yourname@gmail.com）" />
+          <input class="input" id="emailOtpPass" type="password" placeholder="16 位应用专用密码（App Password，仅存于本机 data/config.json）" />
+          <input class="input" id="emailOtpHost" placeholder="可选：自定义 IMAP 服务器（Gmail / iCloud / QQ / 163 留空自动识别）" />
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-primary" id="emailOtpSaveBtn" onclick="saveEmailOtp()">✅ 测试并开启实时监听</button>
+            <button class="btn" id="emailOtpStopBtn" onclick="stopEmailOtp()">⏸ 停止监听</button>
+          </div>
+          <div class="msg" id="emailOtpMsg"></div>
+        </div>
+
         <div class="card" id="airdropDirCard">
           <h2 style="margin:0 0 4px;font-size:17px;">🪂 AirDrop (Send to PC) 文件接收目录</h2>
           <div class="sub">手机点分享 → <code>Send to PC</code> 传来的原图、视频、PDF 会 100% 无损存到这里（可随时自定义文件夹！）</div>
@@ -163,8 +187,75 @@
       if (dd && d.config.drop_dir) dd.textContent = d.config.drop_dir;
       const chk = document.getElementById('autoOpenDropChk');
       if (chk) chk.checked = d.config.send_auto_open_folder !== false;
+      updateEmailOtpUi(d.email_otp || {}, d.config || {});
       renderModulesPanel(d.modules || [], d.enabled_modules || {});
       loadQuickLinks();
+    }
+
+    function updateEmailOtpUi(eo, cfg) {
+      const st = document.getElementById('emailOtpStatus');
+      const addrEl = document.getElementById('emailOtpAddr');
+      const passEl = document.getElementById('emailOtpPass');
+      const hostEl = document.getElementById('emailOtpHost');
+      if (addrEl && !addrEl.value && cfg.email_otp_address) addrEl.value = cfg.email_otp_address;
+      if (hostEl && !hostEl.value && cfg.email_otp_host) hostEl.value = cfg.email_otp_host;
+      if (passEl) {
+        passEl.placeholder = cfg.email_otp_password_set
+          ? '已保存 16 位应用密码（留空直接复用，或输入新密码替换）'
+          : '16 位应用专用密码（App Password，仅存于本机 data/config.json）';
+      }
+      if (!st) return;
+      if (eo.connected) {
+        st.textContent = `✅ 实时监听中 (${eo.email})`;
+        st.style.color = '#34d399';
+      } else if (eo.enabled && eo.running) {
+        st.textContent = eo.last_error ? `⚠️ 重连中: ${eo.last_error}` : '⏳ 正在连接邮箱...';
+        st.style.color = '#fbbf24';
+      } else {
+        st.textContent = '未开启';
+        st.style.color = '#94a3b8';
+      }
+    }
+
+    async function saveEmailOtp() {
+      const btn = document.getElementById('emailOtpSaveBtn');
+      const msg = document.getElementById('emailOtpMsg');
+      const email = document.getElementById('emailOtpAddr').value.trim();
+      const app_password = document.getElementById('emailOtpPass').value.trim();
+      const host = document.getElementById('emailOtpHost').value.trim();
+      btn.disabled = true;
+      msg.textContent = '⏳ 正在连接邮箱服务器验证登录...';
+      msg.style.color = '#fbbf24';
+      try {
+        const r = await fetch('/api/email-otp/setup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, app_password, host, enabled: true })
+        });
+        const d = await r.json();
+        if (d.ok) {
+          document.getElementById('emailOtpPass').value = '';
+          msg.textContent = `✅ 连接成功（${d.host}）！现在只要收到验证码邮件，1 秒内自动进你电脑 Ctrl+V！`;
+          msg.style.color = '#34d399';
+          loadInfo();
+        } else {
+          msg.textContent = '⚠️ ' + (d.error || d.detail || '连接失败');
+          msg.style.color = '#fb7185';
+        }
+      } catch (e) {
+        msg.textContent = '⚠️ ' + e.message;
+        msg.style.color = '#fb7185';
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function stopEmailOtp() {
+      const msg = document.getElementById('emailOtpMsg');
+      await fetch('/api/email-otp/stop', { method: 'POST' });
+      msg.textContent = '⏸ 已停止邮箱实时监听';
+      msg.style.color = '#94a3b8';
+      loadInfo();
     }
 
     function renderModulesPanel(mods, enabledMap) {
@@ -189,9 +280,11 @@
 
       const aiOn = !!enabledMap.ai;
       const adOn = !!enabledMap.airdrop;
+      const otpOn = !!enabledMap.otp;
       document.getElementById('aiEngineCard')?.classList.toggle('hidden', !aiOn);
       document.getElementById('tgSetupCard')?.classList.toggle('hidden', !aiOn);
       document.getElementById('airdropDirCard')?.classList.toggle('hidden', !adOn);
+      document.getElementById('emailOtpCard')?.classList.toggle('hidden', !otpOn);
     }
 
     async function toggleModule(modId, enabled) {

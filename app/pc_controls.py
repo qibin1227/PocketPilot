@@ -613,9 +613,14 @@ _OTP_KEYWORD_RE = _re.compile(
 )
 
 _OTP_NOISE_PATTERNS = [
+    _re.compile(r"https?://[^\s<>\"']+", _re.IGNORECASE),
+    _re.compile(r"#[0-9a-fA-F]{3,8}\b"),
+    _re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b"),
+    _re.compile(r"(?:©|copyright)\s*\d{4}", _re.IGNORECASE),
+    _re.compile(r"\b\d+(?:\.\d+)?\s*(?:px|pt|em|rem|ms|sec|secs|seconds|min|mins|minutes|hrs|hours|mb|kb|gb)\b", _re.IGNORECASE),
     _re.compile(r"(?:RM|MYR|USD|SGD|CNY|RMB|\$|¥|€|£)\s*\d[\d,]*(?:\.\d+)?", _re.IGNORECASE),
-    _re.compile(r"\b(?:ref(?:erence)?|acct?|account|card|ending(?:\s+in)?|order|trx|txn|id)\s*[#:：.\-]?\s*\d{3,16}\b", _re.IGNORECASE),
-    _re.compile(r"(?:尾号|卡号|单号|订单号|流水号|编号)\s*[:：]?\s*\d{3,16}"),
+    _re.compile(r"\b(?:ref(?:erence)?|acct?|account|card|ending(?:\s+in)?|order|trx|txn|id|suite|zip|postal)\s*[#:：.\-]?\s*\d{3,16}\b", _re.IGNORECASE),
+    _re.compile(r"(?:尾号|卡号|单号|订单号|流水号|编号|邮编)\s*[:：]?\s*\d{3,16}"),
     _re.compile(r"\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b"),
     _re.compile(r"\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b"),
     _re.compile(r"\b\d{1,2}:\d{2}(?::\d{2})?\b"),
@@ -625,29 +630,61 @@ _OTP_NOISE_PATTERNS = [
 ]
 
 
+def _clean_email_or_sms_text(raw: str) -> str:
+    """Strip HTML tags, style/script blocks, and decode HTML entities cleanly for Email OTPs."""
+    import html as _html
+
+    s = (raw or "").strip()
+    if not s:
+        return ""
+    if "<" in s and ">" in s:
+        s = _re.sub(r"<(style|script)\b[^>]*>.*?</\1>", " ", s, flags=_re.IGNORECASE | _re.DOTALL)
+        s = _re.sub(r"<br\s*/?>|</p>|</div>|</tr>|</li>", "\n", s, flags=_re.IGNORECASE)
+        s = _re.sub(r"<[^>]+>", " ", s)
+    s = _html.unescape(s)
+    return s.strip()
+
+
 def _extract_otp_sender(text: str) -> str:
     m = _re.search(r"【([^】]{1,24})】", text)
+    if m:
+        return m.group(1).strip()
+    m = _re.match(r"^\s*\[([^\]]{2,24})\]", text)
     if m:
         return m.group(1).strip()
     m = _re.match(r"^\s*(?:RM0(?:\.00)?\s+)?([A-Za-z][A-Za-z0-9 '&.\-]{1,24})\s*[:：]", text)
     if m:
         cand = m.group(1).strip()
-        if cand.lower() not in ("your", "use", "enter", "code", "otp", "tac", "verification", "security", "alert"):
+        if cand.lower() not in ("your", "use", "enter", "code", "otp", "tac", "verification", "security", "alert", "subject", "re", "fwd"):
             return cand
     for brand in (
         "Maybank", "CIMB", "Public Bank", "RHB", "Hong Leong", "AmBank", "Bank Islam",
         "Touch 'n Go", "TnG", "Grab", "Shopee", "Lazada", "Google", "Apple", "Microsoft",
-        "GitHub", "Discord", "Telegram", "WhatsApp", "WeChat", "Alipay", "Taobao", "TikTok",
+        "GitHub", "NVIDIA", "OpenAI", "Discord", "Telegram", "WhatsApp", "WeChat", "Alipay", "Taobao", "TikTok", "Steam",
     ):
         if brand.lower() in text.lower():
             return brand
     return ""
 
 
-def extract_otp_code(text: str, sender_hint: str = "") -> tuple[str | None, str]:
-    """Extract a 4-8 digit OTP/TAC verification code from an SMS message.
-    Returns (code, sender_label) or (None, '') if the message is not an OTP SMS."""
-    raw = (text or "").strip()
+def extract_otp_code(text: str, sender_hint: str = "", subject: str = "") -> tuple[str | None, str]:
+    """Extract a 4-8 digit OTP/TAC verification code from an SMS or Email (plain text or HTML).
+    Returns (code, sender_label) or (None, '') if the message is not an OTP message."""
+    subj_clean = _clean_email_or_sms_text(subject)
+    body_clean = _clean_email_or_sms_text(text)
+
+    # Try subject first if subject itself carries an explicit OTP (zero body noise!)
+    if subj_clean:
+        code_s, sender_s = _extract_otp_from_single_text(subj_clean, sender_hint=sender_hint)
+        if code_s:
+            return code_s, sender_s or _extract_otp_sender(body_clean)
+
+    combined = f"{subj_clean}\n{body_clean}".strip() if subj_clean else body_clean
+    return _extract_otp_from_single_text(combined, sender_hint=sender_hint)
+
+
+def _extract_otp_from_single_text(raw: str, sender_hint: str = "") -> tuple[str | None, str]:
+    raw = (raw or "").strip()
     if not raw:
         return None, ""
 

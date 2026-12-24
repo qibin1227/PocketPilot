@@ -13,7 +13,7 @@ When you run `install.bat`, pick the preset that fits you — or turn any module
 
 | Edition | Modules Included | Download Size |
 | :--- | :--- | :---: |
-| **Lite** | Universal Clipboard + Auto SMS OTP + Send to PC (AirDrop/Handoff) | **~35 MB** (~15s) |
+| **Lite** | Universal Clipboard + Auto SMS & Email OTP + Send to PC (AirDrop/Handoff) | **~35 MB** (~15s) |
 | **Standard** | Lite + Phone Remote, Trackpad, Live Screen + File Search & PDF | ~70 MB |
 | **Full** | Everything + Local AI (Ollama), Offline Voice & Telegram Bot | ~320 MB |
 | **Custom** | Pick each of the 6 modules individually (`Y/N`) | Up to you |
@@ -30,10 +30,10 @@ When you run `install.bat`, pick the preset that fits you — or turn any module
 - **iPhone → PC**: copy text or take a screenshot (swipe the thumbnail away), tap **Paste To PC**, and press `Ctrl + V` on Windows.
 - Supports iPhone HEIC screenshots, PNG, JPG, and plain text on the same two Control Center buttons.
 
-### 2. Auto SMS OTP (`otp` — Core)
-- When your iPhone receives an SMS verification code (Maybank TAC, CIMB, TnG, Shopee, Grab, Google, Apple, WeChat, etc.), it copies the 4–8 digit code straight to Windows `Ctrl + V` and shows a desktop notification.
-- Runs silently in the background via iOS Shortcuts Automation — zero taps needed.
-- Ignores promo/normal SMS so spam never overwrites your clipboard.
+### 2. Auto SMS & Email OTP (`otp` — Core)
+- **Direct Email OTP (Zero Phone Setup)**: connect Gmail, iCloud, QQ, or 163 Mail right inside the PC Hub using a 16-char App Password. When a verification email arrives, the code is copied to Windows `Ctrl + V` in under 1 second via read-only IMAP IDLE (never marks unread emails as read).
+- **SMS OTP (iPhone Background Automation)**: when your iPhone receives an SMS code (Maybank TAC, CIMB, TnG, Shopee, Grab, Google, Apple, WeChat, etc.), it silently copies the 4–8 digit code to Windows `Ctrl + V` with a desktop toast.
+- **Smart Dedup & Spam Guard**: ignores promos/newsletters, and deduplicates identical codes across SMS + Email for 60 seconds so you never get double popups.
 
 ### 3. Send to PC — AirDrop & Webpage Handoff (`airdrop` — Core)
 Works from iPhone's built-in **Share** menu (takes zero Control Center space):
@@ -85,7 +85,14 @@ Tap each link on your iPhone, paste your `/q/clip?k=...` link when prompted, the
 - [Install `PocketPilot - Copy From PC`](https://www.icloud.com/shortcuts/82885bc316404ec4b30b150a8c8dffbd)
 - [Install `PocketPilot - Paste To PC`](https://www.icloud.com/shortcuts/23e33996d3e74c57a8c197d08159bfb0)
 
-### B. Auto SMS OTP (Background Automation)
+### B. Auto Email & SMS OTP
+
+**Direct Email OTP (PC-only, ~20 seconds, no phone setup needed):**
+1. Open the PC Hub (`http://127.0.0.1:8765/desktop`) and scroll to the **Email OTP** card.
+2. For Gmail, open [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords) (requires Google 2-Step Verification) and generate a 16-character App Password (for QQ / 163 Mail, use your IMAP authorization code; for iCloud, generate an App-Specific Password at `account.apple.com`).
+3. Paste your email and 16-character App Password, then click **Test & Enable**. Your password stays locally inside `data/config.json`.
+
+**Auto SMS OTP (iPhone Background Automation):**
 1. Open **Shortcuts → Automation → `+` → Message**.
 2. Change `Sender` to `Message contains` **`code`** (remove any extra `Sender` row), turn **Automation ON**, and **Confirm Before Run OFF**.
 3. Add **Get Contents of URL**:

@@ -70,6 +70,7 @@ from .pc_controls import (
     smart_sync_clipboard,
     start_clipboard_watcher,
 )
+from .email_otp import deliver_otp_to_pc, email_otp_watcher, test_imap_login
 from .modules import (
     get_enabled_modules,
     install_module_packages,
@@ -99,11 +100,14 @@ async def lifespan(app: FastAPI):
     cfg = load_config()
     if is_module_active("clipboard", cfg):
         start_clipboard_watcher()
+    if is_module_active("otp", cfg):
+        email_otp_watcher.start_if_enabled()
     if is_module_active("remote", cfg) or is_module_active("ai", cfg):
         await watcher_manager.start()
     if is_module_active("ai", cfg):
         await telegram_bridge.start_if_enabled()
     yield
+    email_otp_watcher.stop()
     await telegram_bridge.stop()
     await watcher_manager.stop()
 
@@ -235,6 +239,13 @@ class ModuleInstallBody(BaseModel):
     module_id: str
 
 
+class EmailOtpSetupBody(BaseModel):
+    email: str = ""
+    app_password: str = ""
+    host: str = ""
+    enabled: bool = True
+
+
 # ---------- Pages ----------
 
 @app.get("/", response_class=HTMLResponse)
@@ -319,6 +330,7 @@ async def desktop_info(request: Request, cfg: dict = Depends(require_auth)):
         "ollama_online": len(ollama_models) > 0,
         "ollama_models": ollama_models,
         "telegram": telegram_bridge.status() if ai_on else {"enabled": False, "running": False},
+        "email_otp": email_otp_watcher.status() if is_module_active("otp", cfg) else {"enabled": False, "running": False},
         "modules": list_modules_status(cfg),
         "enabled_modules": get_enabled_modules(cfg),
         "config": get_public_config(cfg),
@@ -340,6 +352,11 @@ async def api_toggle_module(body: ModuleToggleBody, cfg: dict = Depends(require_
     # Dynamically start/stop background services without requiring a restart!
     if body.module_id == "clipboard" and body.enabled:
         start_clipboard_watcher()
+    if body.module_id == "otp":
+        if body.enabled:
+            email_otp_watcher.start_if_enabled()
+        else:
+            email_otp_watcher.stop()
     if body.module_id == "ai":
         if body.enabled:
             await telegram_bridge.start_if_enabled()
@@ -364,6 +381,43 @@ async def api_install_module(body: ModuleInstallBody, request: Request, cfg: dic
     if res.get("ok") and body.module_id == "ai":
         await telegram_bridge.start_if_enabled()
     return res
+
+
+@app.post("/api/email-otp/setup")
+async def api_email_otp_setup(body: EmailOtpSetupBody, cfg: dict = Depends(require_auth)):
+    """Test and enable/disable direct PC-side Gmail/IMAP IDLE Email OTP watcher."""
+    _require_module("otp", cfg)
+    import asyncio
+
+    if not body.enabled:
+        cfg["email_otp_enabled"] = False
+        save_config(cfg)
+        email_otp_watcher.stop()
+        return {"ok": True, "email_otp": email_otp_watcher.status()}
+
+    addr = (body.email or cfg.get("email_otp_address") or "").strip()
+    pwd = (body.app_password or cfg.get("email_otp_password") or "").replace(" ", "").strip()
+    host = (body.host or "").strip()
+
+    check = await asyncio.to_thread(test_imap_login, addr, pwd, host)
+    if not check.get("ok"):
+        return check
+
+    cfg["email_otp_enabled"] = True
+    cfg["email_otp_address"] = addr
+    cfg["email_otp_password"] = pwd
+    cfg["email_otp_host"] = host
+    save_config(cfg)
+    email_otp_watcher.start_if_enabled()
+    return {"ok": True, "host": check["host"], "email_otp": email_otp_watcher.status()}
+
+
+@app.post("/api/email-otp/stop")
+async def api_email_otp_stop(cfg: dict = Depends(require_auth)):
+    cfg["email_otp_enabled"] = False
+    save_config(cfg)
+    email_otp_watcher.stop()
+    return {"ok": True, "email_otp": email_otp_watcher.status()}
 
 
 # ---------- AI Agent Chat ----------
@@ -1174,16 +1228,18 @@ async def quick_otp_receive(
     request: Request,
     k: str = Query(...),
     text: str | None = Query(default=None),
+    subject: str | None = Query(default=None),
     sender: str | None = Query(default=None),
 ):
-    """Receive an SMS OTP from iPhone background Automation, extract 4-8 digit code, copy to PC Ctrl+V & show Windows toast."""
+    """Receive an SMS or Email OTP from iPhone background Automation, extract 4-8 digit code, copy to PC Ctrl+V & show Windows toast."""
     cfg = _verify_quick_key(k)
     _require_module("otp", cfg)
     msg_text = (text or "").strip()
+    subj_text = (subject or "").strip()
     sender_hint = (sender or "").strip()
     ctype = (request.headers.get("content-type") or "").lower()
 
-    if not msg_text and request.method == "POST":
+    if (not msg_text and not subj_text) and request.method == "POST":
         if "multipart/form-data" in ctype or "application/x-www-form-urlencoded" in ctype:
             try:
                 form = await request.form()
@@ -1194,7 +1250,9 @@ async def quick_otp_receive(
                         continue
                     if key_l in ("sender", "from"):
                         sender_hint = sender_hint or val
-                    elif key_l in ("text", "message", "sms", "body", "code", "otp", "data") or not msg_text:
+                    elif key_l in ("subject", "title"):
+                        subj_text = subj_text or val
+                    elif key_l in ("text", "message", "sms", "body", "content", "code", "otp", "data") or not msg_text:
                         msg_text = val
             except Exception:
                 pass
@@ -1206,11 +1264,12 @@ async def quick_otp_receive(
                     obj = _json.loads(raw)
                     if isinstance(obj, dict):
                         sender_hint = sender_hint or str(obj.get("sender") or obj.get("from") or "").strip()
-                        for key in ("text", "message", "sms", "body", "code", "otp", "data"):
+                        subj_text = subj_text or str(obj.get("subject") or obj.get("title") or "").strip()
+                        for key in ("text", "message", "sms", "body", "content", "code", "otp", "data"):
                             if obj.get(key):
                                 msg_text = str(obj[key]).strip()
                                 break
-                        if not msg_text:
+                        if not msg_text and not subj_text:
                             vals = [str(v).strip() for v in obj.values() if v is not None and str(v).strip()]
                             msg_text = vals[0] if vals else ""
                     else:
@@ -1220,33 +1279,8 @@ async def quick_otp_receive(
             else:
                 msg_text = raw
 
-    code, detected_sender = extract_otp_code(msg_text, sender_hint=sender_hint)
-    if not code:
-        try:
-            with open(DB_PATH.parent / "clip_sync.log", "a", encoding="utf-8") as lf:
-                lf.write(f"[{time.strftime('%H:%M:%S')}] {request.method} /q/otp IGNORED msg_len={len(msg_text)}\n")
-        except Exception:
-            pass
-        return Response(content="Ignored (no OTP code detected)", media_type="text/plain; charset=utf-8")
-
-    set_clipboard(code)
-    label = f"（{detected_sender}）" if detected_sender else ""
-    notify_desktop(
-        f"📩 收到验证码：{code}{label}",
-        "已自动复制到电脑剪贴板，直接按 Ctrl + V 粘贴！",
-    )
-    try:
-        with open(DB_PATH.parent / "clip_sync.log", "a", encoding="utf-8") as lf:
-            lf.write(
-                f"[{time.strftime('%H:%M:%S')}] {request.method} /q/otp COPIED "
-                f"len={len(code)} sender={detected_sender!r}\n"
-            )
-    except Exception:
-        pass
-    return Response(
-        content=f"OTP copied to laptop Ctrl+V ({len(code)} digits{(' - ' + detected_sender) if detected_sender else ''})!",
-        media_type="text/plain; charset=utf-8",
-    )
+    res = deliver_otp_to_pc(msg_text, sender_hint=sender_hint, subject=subj_text, source="sms")
+    return Response(content=res.get("message", "OK"), media_type="text/plain; charset=utf-8")
 
 
 _last_drop_open_ts: float = 0.0
