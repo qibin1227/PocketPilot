@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PocketPilot — PC Pairing Dashboard</title>
+  <style>
+    :root { --bg:#080c14; --card:#111827; --card2:#182234; --border:rgba(148,163,184,0.16); --text:#f1f5f9; --muted:#94a3b8; --accent:#38bdf8; --ok:#34d399; --amber:#fbbf24; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:radial-gradient(circle at top right, #16233d, #080c14 60%); color:var(--text); font-family:"Segoe UI",system-ui,sans-serif; min-height:100vh; padding:28px 20px; }
+    .wrap { max-width:960px; margin:0 auto; }
+    header { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:14px; margin-bottom:22px; }
+    .logo { display:flex; align-items:center; gap:12px; }
+    .logo-badge { width:46px; height:46px; border-radius:14px; background:linear-gradient(135deg,#38bdf8,#818cf8); display:grid; place-items:center; font-size:24px; }
+    h1 { margin:0; font-size:24px; }
+    .sub { color:var(--muted); font-size:13px; margin-top:2px; }
+    .grid { display:grid; grid-template-columns: 340px 1fr; gap:18px; }
+    @media(max-width:780px){ .grid{ grid-template-columns:1fr; } }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:20px; padding:20px; }
+    .qr-box { background:#fff; padding:14px; border-radius:16px; width:240px; height:240px; margin:10px auto 14px; display:grid; place-items:center; }
+    .qr-box img { width:100%; height:100%; }
+    .url-pill { background:var(--card2); border:1px solid var(--border); padding:10px 12px; border-radius:12px; font-family:Consolas,monospace; font-size:13px; color:var(--accent); word-break:break-all; text-align:center; }
+    .pin-row { margin-top:12px; text-align:center; font-size:14px; color:var(--muted); }
+    .pin-row strong { color:#fff; font-size:18px; letter-spacing:3px; background:var(--card2); padding:4px 12px; border-radius:8px; margin-left:6px; }
+    .status-grid { display:grid; grid-template-columns:repeat(2,1fr); gap:10px; margin-bottom:16px; }
+    .stat { background:var(--card2); border-radius:14px; padding:12px 14px; }
+    .stat-k { font-size:11px; text-transform:uppercase; color:var(--muted); letter-spacing:0.06em; }
+    .stat-v { font-size:15px; font-weight:700; margin-top:4px; }
+    .ok { color:var(--ok); }
+    .warn { color:var(--amber); }
+    .btn { border:1px solid var(--border); background:var(--card2); color:#fff; padding:10px 14px; border-radius:12px; font-size:13px; font-weight:600; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; gap:6px; }
+    .btn-primary { background:linear-gradient(135deg,#0ea5e9,#6366f1); border-color:transparent; }
+    .input { width:100%; padding:10px 12px; border-radius:12px; border:1px solid var(--border); background:var(--card2); color:#fff; font-size:13px; margin:6px 0 10px; }
+    ol { margin:8px 0 14px; padding-left:18px; color:var(--muted); font-size:13px; line-height:1.6; }
+    code { background:var(--card2); padding:2px 6px; border-radius:6px; color:var(--accent); }
+    .msg { font-size:13px; margin-top:8px; min-height:18px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="logo">
+        <div class="logo-badge">🤖</div>
+        <div>
+          <h1>PocketPilot — PC Hub</h1>
+          <div class="sub">Local AI Agent & Phone Remote · Ultra-lightweight, 100% private</div>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <a class="btn btn-primary" href="/">📱 Open Web App Here</a>
+        <button class="btn" onclick="loadInfo()">↻ Refresh</button>
+      </div>
+    </header>
+
+    <div class="grid">
+      <div class="card" style="text-align:center;">
+        <h2 style="margin:0 0 4px;font-size:17px;">1. Pair Your Phone (Same Wi-Fi)</h2>
+        <div class="sub">Point your phone camera at this QR code for instant login</div>
+        <div class="qr-box"><img id="qrImg" src="/api/qr" alt="Pairing QR" /></div>
+        <div class="url-pill" id="mobileUrl">Loading...</div>
+        <div class="pin-row">Manual PIN:<strong id="pinVal">••••</strong></div>
+        <p class="sub" style="margin-top:12px;">On your phone browser, tap <strong>Share / Menu → Add to Home Screen</strong> so it works like a native app! If Windows Firewall prompts once, click <strong>Allow access</strong>.</p>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:16px;">
+        <div class="card">
+          <h2 style="margin:0 0 12px;font-size:17px;">Live Engine Status</h2>
+          <div class="status-grid">
+            <div class="stat"><div class="stat-k">Local AI (Ollama)</div><div class="stat-v" id="stOllama">Checking...</div></div>
+            <div class="stat"><div class="stat-k">Telegram Bridge</div><div class="stat-v" id="stTg">Checking...</div></div>
+            <div class="stat"><div class="stat-k">PocketPilot RAM</div><div class="stat-v ok" id="stRam">—</div></div>
+            <div class="stat"><div class="stat-k">Active AI Brain</div><div class="stat-v" id="stBrain">—</div></div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn" onclick="wakeOllama()">⚡ Wake Ollama</button>
+            <span class="sub" style="align-self:center;">GPU auto-unloads after 2 mins idle (0% gaming lag)</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2 style="margin:0 0 4px;font-size:17px;">2. Control Anywhere via Telegram (60-Sec Setup)</h2>
+          <div class="sub">Works on 4G/5G/Campus Wi-Fi with zero VPN needed — locked strictly to your account</div>
+          <ol>
+            <li>Open Telegram, search <code>@BotFather</code>, send <code>/newbot</code>, and follow the 2 prompts to get your <strong>Bot Token</strong>.</li>
+            <li>Paste the Bot Token below and click <strong>Auto-Detect My Telegram ID</strong>.</li>
+            <li>Open your new bot in Telegram and tap <strong>Start</strong> — PocketPilot automatically locks onto your ID and starts working!</li>
+          </ol>
+          <input class="input" id="tgToken" placeholder="Paste @BotFather token (e.g. 123456789:AAH...)" />
+          <button class="btn btn-primary" id="tgDetectBtn" onclick="detectTelegram()">✈️ Auto-Detect My Telegram ID & Pair</button>
+          <div class="msg" id="tgMsg"></div>
+        </div>
+
+        <div class="card">
+          <h2 style="margin:0 0 4px;font-size:17px;">3. 手机下拉快捷开关（跟 Wi-Fi / 蓝牙并排！）</h2>
+          <div class="sub">复制下面的加密一键链接到 iPhone「快捷指令→控制中心」或 Android「HTTP Shortcuts→下拉快捷磁贴」，不用开 Telegram 滑下来一点就触发！</div>
+          <div id="quickLinksBox" style="display:flex;flex-direction:column;gap:8px;margin-top:12px;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    async function loadInfo() {
+      const r = await fetch('/api/desktop/info');
+      const d = await r.json();
+      if (!d.ok) return;
+      document.getElementById('mobileUrl').textContent = d.mobile_url;
+      document.getElementById('pinVal').textContent = d.pin;
+      document.getElementById('stRam').textContent = d.pocketpilot_ram_mb + ' MB';
+      document.getElementById('stBrain').textContent = d.config.ai_provider.toUpperCase() + ' (' + (d.config.ai_provider === 'ollama' ? d.config.ollama_model : d.config[d.config.ai_provider + '_model']) + ')';
+      const ol = document.getElementById('stOllama');
+      if (d.ollama_online) { ol.textContent = '✅ Ready (' + d.ollama_models.join(', ') + ')'; ol.className = 'stat-v ok'; }
+      else { ol.textContent = '⏸ Sleeping (auto-wakes on chat)'; ol.className = 'stat-v warn'; }
+      const tg = document.getElementById('stTg');
+      if (d.telegram.running) { tg.textContent = '✅ Live (@' + d.telegram.bot_username + ')'; tg.className = 'stat-v ok'; }
+      else if (d.telegram.enabled) { tg.textContent = '⚠️ ' + (d.telegram.last_error || 'Connecting...'); tg.className = 'stat-v warn'; }
+      else { tg.textContent = 'Not paired yet'; tg.className = 'stat-v'; }
+      document.getElementById('qrImg').src = '/api/qr?t=' + Date.now();
+      loadQuickLinks();
+    }
+
+    async function loadQuickLinks() {
+      const box = document.getElementById('quickLinksBox');
+      if (!box) return;
+      const r = await fetch('/api/quick-links');
+      const d = await r.json();
+      if (!d.ok) return;
+      const badge = d.tailscale_ip
+        ? `<div style="font-size:12px;color:#34d399;font-weight:700;margin-bottom:4px;">🌍 已自动切换为 Tailscale 永久地址（${d.tailscale_ip} · 4G/5G/任意Wi-Fi 通用！）</div>`
+        : `<div style="font-size:12px;color:#fbbf24;margin-bottom:4px;">🏠 当前为家庭 Wi-Fi 地址（装好并登录 Tailscale 后刷新即可自动变为全球通用地址！）</div>`;
+      box.innerHTML = badge + d.items.map((it) => `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--card2);padding:8px 10px;border-radius:10px;">
+          <div style="min-width:0;flex:1;">
+            <div style="font-size:13px;font-weight:600;">${it.name}</div>
+            <div style="font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:Consolas,monospace;">${it.url}</div>
+          </div>
+          <button class="btn" style="padding:6px 10px;font-size:12px;" onclick="navigator.clipboard.writeText('${it.url}');this.textContent='已复制!';setTimeout(()=>this.textContent='复制',1500)">复制</button>
+        </div>
+      `).join('');
+    }
+
+    async function wakeOllama() {
+      document.getElementById('stOllama').textContent = 'Starting Ollama...';
+      await fetch('/api/ollama/wake', { method: 'POST' });
+      loadInfo();
+    }
+
+    async function detectTelegram() {
+      const tok = document.getElementById('tgToken').value.trim();
+      const msg = document.getElementById('tgMsg');
+      const btn = document.getElementById('tgDetectBtn');
+      if (!tok) { msg.textContent = 'Please paste your @BotFather token first.'; msg.style.color = '#fb7185'; return; }
+      btn.disabled = true;
+      msg.textContent = '⏳ Listening for 35 seconds... Open your bot in Telegram and tap START now!';
+      msg.style.color = '#fbbf24';
+      try {
+        const r = await fetch('/api/telegram/detect', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ bot_token: tok })
+        });
+        const d = await r.json();
+        if (d.ok) {
+          msg.textContent = '✅ Paired with @' + d.bot_username + ' (Locked to your ID: ' + d.user_id + ')!';
+          msg.style.color = '#34d399';
+          loadInfo();
+        } else {
+          msg.textContent = '⚠️ ' + (d.error || 'Could not detect.');
+          msg.style.color = '#fb7185';
+        }
+      } catch (e) {
+        msg.textContent = '⚠️ Error: ' + e.message;
+        msg.style.color = '#fb7185';
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    loadInfo();
+    setInterval(loadInfo, 15000);
+  </script>
+</body>
+</html>

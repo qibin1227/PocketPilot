@@ -1,0 +1,10 @@
+{
+  "name": "PocketPilot",
+  "short_name": "PocketPilot",
+  "description": "Your Local AI PC Agent & Phone Remote Control",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090d16",
+  "theme_color": "#0f172a",
+  "orientation": "portrait"
+}

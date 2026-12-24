@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="/manifest.json" />
+  <title>PocketPilot</title>
+  <link rel="stylesheet" href="/static/app.css" />
+</head>
+<body>
+  <!-- PIN Lock Screen -->
+  <div id="lockScreen" class="lock-screen hidden">
+    <div class="lock-card">
+      <div class="lock-logo">🤖</div>
+      <h1>PocketPilot</h1>
+      <p>Enter your personal PIN to control your laptop</p>
+      <input id="pinInput" class="pin-input" type="password" inputmode="numeric" maxlength="10" placeholder="••••" />
+      <div id="pinError" class="pin-error"></div>
+      <button id="pinLoginBtn" class="btn btn-primary btn-full">Unlock Laptop</button>
+    </div>
+  </div>
+
+  <!-- Main Mobile Shell -->
+  <div id="appShell" class="app-shell hidden">
+    <div class="topbar">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span>PocketPilot</span>
+      </div>
+      <div class="row">
+        <button id="openLiveBtn" class="live-pill" onclick="openLiveOverlay()">🎙️ Live 语音</button>
+        <span id="providerPill" class="pill">Ollama</span>
+      </div>
+    </div>
+
+    <!-- Global Pending Safety Approvals Banner -->
+    <div id="approvalBar" class="approval-bar hidden"></div>
+
+    <!-- Tab Content -->
+    <div class="tab-content" id="tabContainer">
+      <!-- TAB 1: AI AGENT CHAT -->
+      <section id="tab-chat" class="tab-pane chat-pane active">
+        <div class="chat-chips">
+          <button class="chip" data-prompt="Find my latest PDF report and send it to me">🔍 Send Latest PDF</button>
+          <button class="chip" data-prompt="Take a screenshot of my laptop right now">🖥️ Live Screen</button>
+          <button class="chip" data-prompt="Check my laptop CPU, RAM, GPU temp and battery">📊 PC Status</button>
+          <button class="chip" data-prompt="Summarize my latest lecture PDF into 5 bullet notes + 3 quiz questions">📚 Quiz from PDF</button>
+          <button class="chip" data-prompt="Run gaming boost mode">🎮 Gaming Boost</button>
+          <button class="chip" data-prompt="Watch my laptop and notify me when the current task finishes">⏱️ Notify When Done</button>
+        </div>
+        <div id="chatMessages" class="chat-messages"></div>
+        <div class="chat-input-bar">
+          <button id="voiceBtn" class="btn btn-sm" title="Voice input">🎤</button>
+          <input id="chatInput" class="input" placeholder="Ask your laptop anything..." autocomplete="off" />
+          <button id="chatSendBtn" class="btn btn-primary btn-sm">Send</button>
+        </div>
+      </section>
+
+      <!-- TAB 2: REMOTE, SCENES & TRACKPAD -->
+      <section id="tab-remote" class="tab-pane">
+        <div class="card">
+          <div class="card-title"><span>✨ 1-Tap Smart Scenes</span></div>
+          <div class="grid-2">
+            <button class="scene-btn" onclick="triggerScene('valo_mode')">
+              <span class="sc-ico">🎯</span>
+              <span class="sc-name">Valo Mode</span>
+              <span class="sc-desc">满亮100% · 音30 · 开关切换</span>
+            </button>
+            <button class="scene-btn" onclick="triggerScene('bed_movie')">
+              <span class="sc-ico">🎬</span>
+              <span class="sc-name">Bed / Movie</span>
+              <span class="sc-desc">Dim 30% · Vol 10%</span>
+            </button>
+            <button class="scene-btn" onclick="triggerScene('gaming_boost')">
+              <span class="sc-ico">🎮</span>
+              <span class="sc-name">Gaming Boost</span>
+              <span class="sc-desc">Clear bloat · Perf mode</span>
+            </button>
+            <button class="scene-btn" onclick="triggerScene('away_lock')">
+              <span class="sc-ico">🔒</span>
+              <span class="sc-name">Away Lock</span>
+              <span class="sc-desc">Mute · Instant lock</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>👀 Live Laptop Screen</span>
+            <button class="btn btn-sm" onclick="refreshLiveScreen()">↻ Snap</button>
+          </div>
+          <img id="liveScreenImg" class="screen-preview" alt="Tap Snap to view screen" onclick="openLightbox(this.src)" />
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>📱 Wireless Trackpad & Keyboard</span>
+            <span style="font-size:11px;color:var(--muted);">Drag · Tap to click</span>
+          </div>
+          <div id="trackpad" class="trackpad">
+            <strong>Touch Trackpad</strong>
+            <span>Slide finger to move cursor · Tap = Click</span>
+          </div>
+          <div class="grid-4" style="margin-bottom:10px;">
+            <button class="btn btn-sm" onclick="sendClick('left', false)">Left</button>
+            <button class="btn btn-sm" onclick="sendClick('left', true)">2× Click</button>
+            <button class="btn btn-sm" onclick="sendClick('right', false)">Right</button>
+            <button class="btn btn-sm" onclick="sendScroll(3)">Scroll ▲</button>
+          </div>
+          <div class="row" style="margin-bottom:8px;">
+            <input id="kbInput" class="input" placeholder="Type onto laptop screen..." />
+            <button class="btn btn-primary btn-sm" onclick="sendType(false)">Type</button>
+            <button class="btn btn-emerald btn-sm" onclick="sendType(true)">↵</button>
+          </div>
+          <div class="row-wrap">
+            <button class="btn btn-sm" onclick="sendKey('space')">Space</button>
+            <button class="btn btn-sm" onclick="sendKey('left')">◀</button>
+            <button class="btn btn-sm" onclick="sendKey('right')">▶</button>
+            <button class="btn btn-sm" onclick="sendKey('f')">Full (F)</button>
+            <button class="btn btn-sm" onclick="sendKey('esc')">Esc</button>
+            <button class="btn btn-sm" onclick="sendKey('alt_tab')">Alt+Tab</button>
+            <button class="btn btn-sm" onclick="sendKey('win_d')">Desktop</button>
+            <button class="btn btn-sm" onclick="sendScroll(-3)">Scroll ▼</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>🔊 Volume, Media & Brightness</span></div>
+          <div class="slider-row">
+            <span>🔊</span>
+            <input id="volSlider" type="range" min="0" max="100" value="50" />
+            <span id="volVal">50%</span>
+          </div>
+          <div class="slider-row">
+            <span>☀️</span>
+            <input id="brightSlider" type="range" min="5" max="100" value="70" />
+            <span id="brightVal">70%</span>
+          </div>
+          <div class="grid-4">
+            <button class="btn btn-sm" onclick="sendMedia('prev')">⏮</button>
+            <button class="btn btn-primary btn-sm" onclick="sendMedia('play_pause')">⏯</button>
+            <button class="btn btn-sm" onclick="sendMedia('next')">⏭</button>
+            <button class="btn btn-sm" onclick="sendMedia('mute')">🔇</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>🚀 Quick Apps & Open Link on Laptop</span></div>
+          <div id="launcherGrid" class="grid-4" style="margin-bottom:10px;"></div>
+          <div class="row">
+            <input id="openUrlInput" class="input" placeholder="Paste YouTube or web link..." />
+            <button class="btn btn-primary btn-sm" onclick="openCustomUrl()">Open</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>⚡ Power & Sleep Timers</span></div>
+          <div class="grid-3" style="margin-bottom:8px;">
+            <button class="btn btn-sm" onclick="sendPower('lock', 0)">🔒 Lock</button>
+            <button class="btn btn-sm" onclick="sendPower('display_off', 0)">🌑 Screen Off</button>
+            <button class="btn btn-amber btn-sm" onclick="sendPower('sleep', 0)">😴 Sleep</button>
+          </div>
+          <div class="grid-3">
+            <button class="btn btn-sm" onclick="sendPower('sleep', 30)">Sleep 30m</button>
+            <button class="btn btn-danger btn-sm" onclick="sendPower('shutdown', 45)">Shut 45m</button>
+            <button class="btn btn-emerald btn-sm" onclick="sendPower('cancel_shutdown', 0)">Cancel Shut</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: FILES, CLIPBOARD & OFFLINE PDF MAGIC -->
+      <section id="tab-files" class="tab-pane">
+        <div class="card">
+          <div class="card-title"><span>📋 Instant 2-Way Clipboard</span></div>
+          <div class="row" style="margin-bottom:8px;">
+            <input id="clipInput" class="input" placeholder="Text/link to copy to laptop..." />
+            <button class="btn btn-primary btn-sm" onclick="pushClipboard()">→ PC</button>
+          </div>
+          <button class="btn btn-sm btn-full" onclick="pullClipboard()">📥 Grab Laptop Clipboard → Phone</button>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>📸 Phone → PC Drop & Photo-to-PDF</span></div>
+          <input id="uploadInput" type="file" multiple class="input" style="margin-bottom:8px;" />
+          <div class="grid-2">
+            <button class="btn btn-primary btn-sm" onclick="uploadFiles(false)">⬆️ Send to Laptop</button>
+            <button class="btn btn-emerald btn-sm" onclick="uploadFiles(true)">📚 Photos → 1 PDF</button>
+          </div>
+          <div style="margin-top:8px;">
+            <button class="btn btn-sm btn-full" onclick="convertRecentDropPhotos()">✨ Combine Recent Dropped Photos → PDF</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>🔍 Smart PC File Finder & PDF Tools</span>
+            <button id="mergePdfBtn" class="btn btn-emerald btn-sm hidden" onclick="mergeSelectedPdfs()">Merge PDFs</button>
+          </div>
+          <div class="row" style="margin-bottom:10px;">
+            <input id="fileSearchInput" class="input" placeholder="Search PDF, report, slides, notes..." />
+            <button class="btn btn-primary btn-sm" onclick="searchPcFiles()">Search</button>
+          </div>
+          <div id="quickFolders" class="row-wrap" style="margin-bottom:10px;"></div>
+          <div id="currentPathBar" style="font-size:11px;color:var(--muted);margin-bottom:8px;word-break:break-all;"></div>
+          <div id="fileList"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: SYSTEM, WATCHER & SETTINGS -->
+      <section id="tab-system" class="tab-pane">
+        <div class="card">
+          <div class="card-title">
+            <span>📊 Live Laptop Health</span>
+            <button class="btn btn-sm" onclick="refreshVitals()">↻</button>
+          </div>
+          <div class="grid-3" style="margin-bottom:10px;">
+            <div class="stat-box"><div id="stCpu" class="stat-val">—</div><div class="stat-lbl">CPU</div></div>
+            <div class="stat-box"><div id="stRam" class="stat-val">—</div><div class="stat-lbl">RAM</div></div>
+            <div class="stat-box"><div id="stGpu" class="stat-val">—</div><div class="stat-lbl">GPU</div></div>
+          </div>
+          <div class="grid-2">
+            <div class="stat-box"><div id="stBat" class="stat-val">—</div><div class="stat-lbl">Battery</div></div>
+            <div class="stat-box"><div id="stDisk" class="stat-val">—</div><div class="stat-lbl">C: Free</div></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>⏱️ Notify Me When Done & Reminders</span></div>
+          <div class="row" style="margin-bottom:8px;">
+            <input id="watchLabel" class="input" placeholder="e.g. CapCut export / Download" />
+            <button class="btn btn-primary btn-sm" onclick="startWatcher(false)">Watch</button>
+            <button class="btn btn-amber btn-sm" onclick="startWatcher(true)">+Sleep</button>
+          </div>
+          <div class="row" style="margin-bottom:8px;">
+            <input id="remText" class="input" placeholder="Reminder note..." />
+            <input id="remMin" class="input" type="number" value="20" style="width:76px;" />
+            <button class="btn btn-emerald btn-sm" onclick="addReminder()">Set</button>
+          </div>
+          <div id="watcherList"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>🧹 Top RAM Apps & Quick Cleaner</span>
+            <button class="btn btn-amber btn-sm" onclick="requestTempClean()">Clean Temp</button>
+          </div>
+          <div id="procList"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>🧠 AI Brain & Anywhere Telegram Settings</span></div>
+          <label style="font-size:12px;color:var(--muted);">AI Brain Provider</label>
+          <select id="cfgProvider" class="input" style="margin:4px 0 10px;">
+            <option value="ollama">Local Ollama (Offline · Local GPU/CPU)</option>
+            <option value="gemini">Google Gemini API (Free Cloud · 0% GPU)</option>
+            <option value="groq">Groq API (Free Ultra-Fast Cloud · 0% GPU)</option>
+          </select>
+          <input id="cfgOllamaModel" class="input" placeholder="Ollama model (e.g. qwen2.5:3b)" style="margin-bottom:8px;" />
+          <input id="cfgGeminiKey" class="input" type="password" placeholder="Optional: Paste free Gemini API Key" style="margin-bottom:8px;" />
+          <input id="cfgGroqKey" class="input" type="password" placeholder="Optional: Paste free Groq API Key" style="margin-bottom:8px;" />
+          <input id="cfgPin" class="input" type="password" placeholder="Change PIN (leave blank to keep)" style="margin-bottom:10px;" />
+          <button class="btn btn-primary btn-full" onclick="saveSettings()">💾 Save AI & PIN Settings</button>
+
+          <hr style="border:none;border-top:1px solid var(--border);margin:14px 0;" />
+          <div style="font-size:12px;font-weight:700;margin-bottom:6px;">✈️ Telegram Bot (Control on 4G/5G Anywhere)</div>
+          <div id="tgStatusLine" style="font-size:12px;color:var(--muted);margin-bottom:8px;">—</div>
+          <input id="cfgTgToken" class="input" placeholder="Paste @BotFather token..." style="margin-bottom:8px;" />
+          <button class="btn btn-emerald btn-full" onclick="detectTelegramFromPhone()">Auto-Detect My Telegram ID & Connect</button>
+          <div style="margin-top:10px;">
+            <button class="btn btn-danger btn-sm btn-full" onclick="clearChat()">🗑️ Clear Chat History</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Bottom Tab Navigation -->
+    <nav class="bottom-nav">
+      <button class="nav-btn active" data-tab="chat"><span class="ico">🤖</span><span>AI Chat</span></button>
+      <button class="nav-btn" data-tab="remote"><span class="ico">🎛️</span><span>Remote</span></button>
+      <button class="nav-btn" data-tab="files"><span class="ico">📁</span><span>Files</span></button>
+      <button class="nav-btn" data-tab="system"><span class="ico">⚙️</span><span>System</span></button>
+    </nav>
+  </div>
+
+  <!-- Live Continuous Voice Session Overlay -->
+  <div id="liveOverlay" class="live-overlay hidden">
+    <div style="width:100%;max-width:520px;display:flex;align-items:center;justify-content:space-between;">
+      <div style="font-weight:800;font-size:17px;">🎙️ Live 实时语音控制</div>
+      <div class="row">
+        <select id="liveLang" class="input" style="padding:6px 10px;font-size:12px;width:auto;">
+          <option value="zh-CN">中文 (普通话)</option>
+          <option value="en-US">English</option>
+        </select>
+        <button class="btn btn-sm" id="liveTtsBtn" onclick="toggleLiveTts()">🔊 播报开</button>
+        <button class="btn btn-danger btn-sm" onclick="closeLiveOverlay()">退出</button>
+      </div>
+    </div>
+
+    <div class="live-orb-wrap">
+      <div id="liveOrb" class="live-orb" onclick="toggleLiveSession()">🎙️</div>
+      <div id="liveStatusText" style="font-size:14px;color:var(--muted);text-align:center;">
+        点击上方圆球开始免提实时对话（说“音量调到30 / 看看屏幕 / 暂停 / 把报告发给我”）
+      </div>
+    </div>
+
+    <div id="liveFeed" class="live-feed"></div>
+
+    <div style="width:100%;max-width:520px;display:flex;gap:8px;align-items:center;">
+      <button id="liveToggleBtn" class="btn btn-primary btn-full" onclick="toggleLiveSession()">▶ 开始 Live 实时监听</button>
+      <label class="btn btn-emerald" style="white-space:nowrap;cursor:pointer;" title="离线 Whisper 录音指令（无需 HTTPS）">
+        🎤 录音发令
+        <input id="liveAudioFallback" type="file" accept="audio/*" capture style="display:none;" onchange="sendOfflineVoiceFile(this)" />
+      </label>
+    </div>
+  </div>
+
+  <!-- Toast & Image Lightbox -->
+  <div id="toast" class="toast hidden"></div>
+  <div id="lightbox" class="lightbox hidden" onclick="this.classList.add('hidden')">
+    <img id="lightboxImg" src="" alt="Preview" />
+    <p style="color:#94a3b8;font-size:12px;margin-top:10px;">Tap anywhere to close</p>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

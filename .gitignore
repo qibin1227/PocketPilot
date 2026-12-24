@@ -1,0 +1,27 @@
+# Personal config, tokens, chat history, screenshots & logs (NEVER commit!)
+data/
+*.db
+*.sqlite
+*.log
+.env
+.env.*
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+
+# OS & local shortcuts
+.DS_Store
+Thumbs.db
+desktop.ini
+*.lnk
+*.vbs
