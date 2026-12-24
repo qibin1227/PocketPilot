@@ -59,6 +59,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "telegram_bot_token": "",
     "telegram_allowed_user_id": "",
     "drop_dir": str(DROP_DIR),
+    "send_auto_open_folder": True,
     "launchers": DEFAULT_LAUNCHERS,
 }
 
@@ -144,6 +145,7 @@ def get_public_config(cfg: dict[str, Any]) -> dict[str, Any]:
         "telegram_bot_token_set": bool(cfg.get("telegram_bot_token")),
         "telegram_allowed_user_id": str(cfg.get("telegram_allowed_user_id", "")),
         "drop_dir": cfg.get("drop_dir", str(DROP_DIR)),
+        "send_auto_open_folder": bool(cfg.get("send_auto_open_folder", True)),
         "launchers": cfg.get("launchers", DEFAULT_LAUNCHERS),
         "lan_ip": get_lan_ip(),
     }

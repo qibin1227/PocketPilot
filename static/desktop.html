@@ -91,6 +91,21 @@
         </div>
 
         <div class="card">
+          <h2 style="margin:0 0 4px;font-size:17px;">🪂 AirDrop (Send to PC) 文件接收目录</h2>
+          <div class="sub">手机点分享 → <code>Send to PC</code> 传来的原图、视频、PDF 会 100% 无损存到这里（可随时自定义文件夹！）</div>
+          <div class="url-pill" id="dropDirVal" style="margin:10px 0;text-align:left;font-size:12px;">Loading...</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <button class="btn btn-primary" onclick="pickDropFolder()">📁 浏览更改文件夹</button>
+            <button class="btn" onclick="openDropFolder()">📂 打开文件夹</button>
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);cursor:pointer;margin-left:4px;">
+              <input type="checkbox" id="autoOpenDropChk" onchange="toggleAutoOpenDrop()" />
+              收到文件后自动打开文件夹
+            </label>
+          </div>
+          <div class="msg" id="dropDirMsg"></div>
+        </div>
+
+        <div class="card">
           <h2 style="margin:0 0 4px;font-size:17px;">3. 手机下拉快捷开关（跟 Wi-Fi / 蓝牙并排！）</h2>
           <div class="sub">复制下面的加密一键链接到 iPhone「快捷指令→控制中心」或 Android「HTTP Shortcuts→下拉快捷磁贴」，不用开 Telegram 滑下来一点就触发！</div>
           <div id="quickLinksBox" style="display:flex;flex-direction:column;gap:8px;margin-top:12px;"></div>
@@ -116,7 +131,50 @@
       else if (d.telegram.enabled) { tg.textContent = '⚠️ ' + (d.telegram.last_error || 'Connecting...'); tg.className = 'stat-v warn'; }
       else { tg.textContent = 'Not paired yet'; tg.className = 'stat-v'; }
       document.getElementById('qrImg').src = '/api/qr?t=' + Date.now();
+      const dd = document.getElementById('dropDirVal');
+      if (dd && d.config.drop_dir) dd.textContent = d.config.drop_dir;
+      const chk = document.getElementById('autoOpenDropChk');
+      if (chk) chk.checked = d.config.send_auto_open_folder !== false;
       loadQuickLinks();
+    }
+
+    async function pickDropFolder() {
+      const msg = document.getElementById('dropDirMsg');
+      msg.textContent = '请在电脑弹出的窗口中选择文件夹...';
+      msg.style.color = '#fbbf24';
+      try {
+        const r = await fetch('/api/desktop/pick-folder', { method: 'POST' });
+        const d = await r.json();
+        if (d.ok) {
+          document.getElementById('dropDirVal').textContent = d.drop_dir;
+          msg.textContent = '✅ 已更改接收目录！新传来的文件将保存到这里。';
+          msg.style.color = '#34d399';
+        } else if (d.cancelled) {
+          msg.textContent = '';
+        } else {
+          msg.textContent = '⚠️ ' + (d.error || '更改失败');
+          msg.style.color = '#fb7185';
+        }
+      } catch (e) {
+        msg.textContent = '⚠️ ' + e.message;
+        msg.style.color = '#fb7185';
+      }
+    }
+
+    async function openDropFolder() {
+      await fetch('/api/desktop/open-drop-folder', { method: 'POST' });
+    }
+
+    async function toggleAutoOpenDrop() {
+      const val = document.getElementById('autoOpenDropChk').checked;
+      await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ send_auto_open_folder: val })
+      });
+      const msg = document.getElementById('dropDirMsg');
+      msg.textContent = val ? '✅ 收到文件后将自动打开文件夹' : '✅ 已改为静默保存（仅弹通知提醒）';
+      msg.style.color = '#34d399';
     }
 
     async function loadQuickLinks() {

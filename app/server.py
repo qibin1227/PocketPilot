@@ -46,6 +46,7 @@ from .files_docs import (
 )
 from .pc_controls import (
     capture_screenshot_bytes,
+    extract_otp_code,
     get_clipboard,
     get_clipboard_smart,
     get_system_vitals,
@@ -57,6 +58,7 @@ from .pc_controls import (
     mouse_click,
     mouse_move_relative,
     mouse_scroll,
+    notify_desktop,
     open_app_or_url,
     power_action,
     preview_temp_clean,
@@ -198,6 +200,8 @@ class SettingsBody(BaseModel):
     telegram_enabled: bool | None = None
     telegram_bot_token: str | None = None
     telegram_allowed_user_id: str | None = None
+    drop_dir: str | None = None
+    send_auto_open_folder: bool | None = None
 
 
 class TelegramDetectBody(BaseModel):
@@ -657,11 +661,72 @@ async def api_save_settings(body: SettingsBody, cfg: dict = Depends(require_auth
     if body.telegram_allowed_user_id is not None:
         cfg["telegram_allowed_user_id"] = body.telegram_allowed_user_id.strip()
         tg_changed = True
+    if body.drop_dir is not None and body.drop_dir.strip():
+        cand = Path(body.drop_dir.strip()).expanduser()
+        try:
+            cand.mkdir(parents=True, exist_ok=True)
+            cfg["drop_dir"] = str(cand.resolve())
+        except OSError as exc:
+            raise HTTPException(status_code=400, detail=f"Cannot use folder '{cand}': {exc}")
+    if body.send_auto_open_folder is not None:
+        cfg["send_auto_open_folder"] = bool(body.send_auto_open_folder)
 
     save_config(cfg)
     if tg_changed:
         await telegram_bridge.start_if_enabled()
     return {"ok": True, "config": get_public_config(cfg), "telegram": telegram_bridge.status()}
+
+
+@app.post("/api/desktop/pick-folder")
+async def api_desktop_pick_folder(request: Request, cfg: dict = Depends(require_auth)):
+    """Open a native Windows folder picker dialog (PC local only) to customize the AirDrop drop_dir."""
+    if not is_local_request(request):
+        raise HTTPException(status_code=403, detail="Folder picker is only available from the PC browser.")
+    import asyncio
+    import subprocess
+
+    cur_dir = str(cfg.get("drop_dir", str(DROP_DIR)))
+    ps_script = (
+        "Add-Type -AssemblyName System.Windows.Forms; "
+        "$d = New-Object System.Windows.Forms.FolderBrowserDialog; "
+        "$d.Description = '选择 PocketPilot (Send to PC) 默认文件接收目录'; "
+        f"if (Test-Path '{cur_dir.replace(chr(39), chr(39)*2)}') {{ $d.SelectedPath = '{cur_dir.replace(chr(39), chr(39)*2)}' }}; "
+        "$owner = New-Object System.Windows.Forms.Form; $owner.TopMost = $true; "
+        "if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }"
+    )
+
+    def _run_picker() -> str:
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-STA", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        return (proc.stdout or "").strip()
+
+    chosen = await asyncio.to_thread(_run_picker)
+    if not chosen:
+        return {"ok": False, "cancelled": True, "drop_dir": cur_dir}
+    p = Path(chosen).expanduser()
+    try:
+        p.mkdir(parents=True, exist_ok=True)
+        cfg["drop_dir"] = str(p.resolve())
+        save_config(cfg)
+    except OSError as exc:
+        return {"ok": False, "error": str(exc), "drop_dir": cur_dir}
+    return {"ok": True, "drop_dir": cfg["drop_dir"]}
+
+
+@app.post("/api/desktop/open-drop-folder")
+async def api_desktop_open_drop_folder(request: Request, cfg: dict = Depends(require_auth)):
+    """Open the configured AirDrop drop_dir in Windows File Explorer."""
+    if not is_local_request(request):
+        raise HTTPException(status_code=403, detail="Only available from the PC browser.")
+    dest = Path(cfg.get("drop_dir", str(DROP_DIR))).expanduser()
+    dest.mkdir(parents=True, exist_ok=True)
+    os.startfile(str(dest))
+    return {"ok": True, "drop_dir": str(dest)}
 
 
 @app.post("/api/ollama/wake")
@@ -995,6 +1060,488 @@ async def quick_clip_set(request: Request, k: str = Query(...), text: str | None
     return Response(content=f"Copied {len(val_text)} chars to laptop Ctrl+V!", media_type="text/plain; charset=utf-8")
 
 
+@app.post("/q/otp")
+@app.get("/q/otp")
+async def quick_otp_receive(
+    request: Request,
+    k: str = Query(...),
+    text: str | None = Query(default=None),
+    sender: str | None = Query(default=None),
+):
+    """Receive an SMS OTP from iPhone background Automation, extract 4-8 digit code, copy to PC Ctrl+V & show Windows toast."""
+    _verify_quick_key(k)
+    msg_text = (text or "").strip()
+    sender_hint = (sender or "").strip()
+    ctype = (request.headers.get("content-type") or "").lower()
+
+    if not msg_text and request.method == "POST":
+        if "multipart/form-data" in ctype or "application/x-www-form-urlencoded" in ctype:
+            try:
+                form = await request.form()
+                for fk, fv in form.items():
+                    key_l = str(fk).strip().lower()
+                    val = (await fv.read()).decode("utf-8", errors="ignore").strip() if hasattr(fv, "read") else str(fv).strip()
+                    if not val:
+                        continue
+                    if key_l in ("sender", "from"):
+                        sender_hint = sender_hint or val
+                    elif key_l in ("text", "message", "sms", "body", "code", "otp", "data") or not msg_text:
+                        msg_text = val
+            except Exception:
+                pass
+        else:
+            raw = (await request.body()).decode("utf-8", errors="ignore").strip()
+            if raw.startswith("{"):
+                try:
+                    import json as _json
+                    obj = _json.loads(raw)
+                    if isinstance(obj, dict):
+                        sender_hint = sender_hint or str(obj.get("sender") or obj.get("from") or "").strip()
+                        for key in ("text", "message", "sms", "body", "code", "otp", "data"):
+                            if obj.get(key):
+                                msg_text = str(obj[key]).strip()
+                                break
+                        if not msg_text:
+                            vals = [str(v).strip() for v in obj.values() if v is not None and str(v).strip()]
+                            msg_text = vals[0] if vals else ""
+                    else:
+                        msg_text = raw
+                except Exception:
+                    msg_text = raw
+            else:
+                msg_text = raw
+
+    code, detected_sender = extract_otp_code(msg_text, sender_hint=sender_hint)
+    if not code:
+        try:
+            with open(DB_PATH.parent / "clip_sync.log", "a", encoding="utf-8") as lf:
+                lf.write(f"[{time.strftime('%H:%M:%S')}] {request.method} /q/otp IGNORED msg_len={len(msg_text)}\n")
+        except Exception:
+            pass
+        return Response(content="Ignored (no OTP code detected)", media_type="text/plain; charset=utf-8")
+
+    set_clipboard(code)
+    label = f"（{detected_sender}）" if detected_sender else ""
+    notify_desktop(
+        f"📩 收到验证码：{code}{label}",
+        "已自动复制到电脑剪贴板，直接按 Ctrl + V 粘贴！",
+    )
+    try:
+        with open(DB_PATH.parent / "clip_sync.log", "a", encoding="utf-8") as lf:
+            lf.write(
+                f"[{time.strftime('%H:%M:%S')}] {request.method} /q/otp COPIED "
+                f"len={len(code)} sender={detected_sender!r}\n"
+            )
+    except Exception:
+        pass
+    return Response(
+        content=f"OTP copied to laptop Ctrl+V ({len(code)} digits{(' - ' + detected_sender) if detected_sender else ''})!",
+        media_type="text/plain; charset=utf-8",
+    )
+
+
+_last_drop_open_ts: float = 0.0
+
+
+def _guess_extension(filename: str, ctype: str, head: bytes) -> str:
+    ext = Path(filename).suffix.lower() if filename else ""
+    if ext and len(ext) <= 8 and ext != ".bin":
+        return ext
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if head.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if head.startswith(b"GIF87a") or head.startswith(b"GIF89a"):
+        return ".gif"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return ".webp"
+    if head.startswith(b"%PDF-"):
+        return ".pdf"
+    if head.startswith(b"PK\x03\x04"):
+        if "wordprocessingml" in ctype:
+            return ".docx"
+        if "presentationml" in ctype:
+            return ".pptx"
+        if "spreadsheetml" in ctype:
+            return ".xlsx"
+        return ".zip"
+    if len(head) >= 12 and head[4:8] == b"ftyp":
+        brand = head[8:12]
+        if brand in (b"heic", b"heix", b"hevc", b"hevx", b"mif1", b"msf1"):
+            return ".heic"
+        if brand == b"qt  ":
+            return ".mov"
+        return ".mp4"
+    mime_map = {
+        "image/heic": ".heic",
+        "image/heif": ".heif",
+        "image/jpeg": ".jpg",
+        "image/png": ".png",
+        "image/webp": ".webp",
+        "image/gif": ".gif",
+        "video/quicktime": ".mov",
+        "video/mp4": ".mp4",
+        "application/pdf": ".pdf",
+        "audio/mpeg": ".mp3",
+        "audio/mp4": ".m4a",
+        "text/plain": ".txt",
+    }
+    for m, e in mime_map.items():
+        if m in ctype:
+            return e
+    return ext or ".bin"
+
+
+def _extract_shared_url(text: str) -> str | None:
+    import re as _re
+
+    s = (text or "").strip()
+    if not s or len(s) > 4096:
+        return None
+    m = _re.search(r"https?://[^\s<>\"'\)\]]+", s, _re.IGNORECASE)
+    if not m:
+        return None
+    url = m.group(0).rstrip(".,;:!?，。；：！？")
+    # Treat as URL Handoff when message is a URL, a .webloc plist, or a short share caption (e.g. YouTube/Xiaohongshu)
+    if len(s) <= 500 or "<plist" in s.lower() or "[internetshortcut]" in s.lower():
+        return url
+    return None
+
+
+def _unique_drop_path(dest: Path, raw_name: str, ctype: str, head: bytes) -> Path:
+    import re as _re
+
+    base_name = Path(raw_name).name if raw_name else ""
+    base_name = _re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", base_name).strip(" .")
+    ext = _guess_extension(base_name, ctype, head)
+    stem = Path(base_name).stem if base_name else f"AirDrop_{time.strftime('%Y%m%d_%H%M%S')}"
+    if stem.lower() in ("file", "data", "upload", "blob", "item", "image", "photo", "video"):
+        stem = f"AirDrop_{time.strftime('%Y%m%d_%H%M%S')}"
+    cand = dest / f"{stem}{ext}"
+    idx = 2
+    while cand.exists():
+        cand = dest / f"{stem} ({idx}){ext}"
+        idx += 1
+    return cand
+
+
+def _fix_iphone_spatial_audio_video(video_path: Path) -> bool:
+    """Fix iPhone 16/17 Spatial Audio (.mov with proprietary 4-ch `apac` track) so Windows players
+    (MPC-HC, Media Player, etc.) play immediately with sound and zero codec warnings.
+    Video stream is ALWAYS 100% lossless packet-copied (zero re-encoding)."""
+    if video_path.suffix.lower() not in (".mov", ".mp4", ".m4v"):
+        return False
+    try:
+        import av
+    except Exception:
+        return False
+
+    tmp_out = video_path.with_name(f".{video_path.stem}_winfix{video_path.suffix}")
+    try:
+        with av.open(str(video_path)) as inp:
+            v_streams = list(inp.streams.video)
+            a_streams = list(inp.streams.audio)
+            if not v_streams or not a_streams:
+                return False
+
+            incompat = [
+                s for s in a_streams
+                if (s.codec_context.name or "").lower() in ("apac", "unknown", "none")
+                or (getattr(s.codec_context, "channels", 0) or 0) > 2
+            ]
+            if not incompat:
+                return False  # Already standard stereo/mono audio; leave untouched!
+
+            aac_streams = [
+                s for s in a_streams
+                if (s.codec_context.name or "").lower() == "aac"
+                and (getattr(s.codec_context, "channels", 0) or 0) <= 2
+            ]
+            v_in = v_streams[0]
+
+            with av.open(str(tmp_out), "w", options={"movflags": "+faststart"}) as out:
+                if inp.metadata:
+                    for mk, mv in inp.metadata.items():
+                        try:
+                            out.metadata[mk] = mv
+                        except Exception:
+                            pass
+
+                v_out = out.add_stream_from_template(v_in)
+                if v_in.metadata:
+                    for mk, mv in v_in.metadata.items():
+                        try:
+                            v_out.metadata[mk] = mv
+                        except Exception:
+                            pass
+
+                if aac_streams:
+                    # Fast path (~0.1s): lossless stream copy of video + standard stereo AAC track
+                    a_in = aac_streams[0]
+                    a_out = out.add_stream_from_template(a_in)
+                    smap = {v_in: v_out, a_in: a_out}
+                    for pkt in inp.demux(v_in, a_in):
+                        if pkt.dts is None:
+                            continue
+                        pkt.stream = smap[pkt.stream]
+                        out.mux(pkt)
+                else:
+                    # Fallback: lossless video copy + transcode apac/4ch audio -> standard stereo AAC
+                    a_in = incompat[0]
+                    a_out = out.add_stream("aac", rate=48000)
+                    a_out.layout = "stereo"
+                    a_out.bit_rate = 192000
+                    resampler = av.AudioResampler(format="fltp", layout="stereo", rate=48000)
+                    for pkt in inp.demux(v_in, a_in):
+                        if pkt.dts is None:
+                            continue
+                        if pkt.stream == v_in:
+                            pkt.stream = v_out
+                            out.mux(pkt)
+                        else:
+                            for frame in pkt.decode():
+                                for rf in resampler.resample(frame):
+                                    for apkt in a_out.encode(rf):
+                                        out.mux(apkt)
+                    for rf in resampler.resample(None):
+                        for apkt in a_out.encode(rf):
+                            out.mux(apkt)
+                    for apkt in a_out.encode():
+                        out.mux(apkt)
+
+        # Sanity-verify remuxed output before atomically replacing original (must close handle first on Windows!)
+        if tmp_out.exists() and tmp_out.stat().st_size > 1024:
+            ok_out = False
+            with av.open(str(tmp_out)) as chk:
+                ok_out = bool(chk.streams.video and chk.streams.audio)
+            if ok_out:
+                tmp_out.replace(video_path)
+                return True
+        tmp_out.unlink(missing_ok=True)
+        return False
+    except Exception:
+        try:
+            tmp_out.unlink(missing_ok=True)
+        except Exception:
+            pass
+        return False
+
+
+def _open_drop_folder_with_cooldown(dest: Path, saved_paths: list[Path]) -> None:
+    global _last_drop_open_ts
+    import subprocess
+
+    now = time.time()
+    if now - _last_drop_open_ts < 6.0:
+        return
+    _last_drop_open_ts = now
+    try:
+        if len(saved_paths) == 1 and saved_paths[0].exists():
+            subprocess.Popen(["explorer", "/select,", str(saved_paths[0])])
+        else:
+            os.startfile(str(dest))
+    except Exception:
+        pass
+
+
+@app.post("/q/send")
+@app.get("/q/send")
+async def quick_send_to_pc(
+    request: Request,
+    k: str = Query(...),
+    u: str | None = Query(default=None),
+    text: str | None = Query(default=None),
+):
+    """Universal iOS Share Sheet 'Send to PC' (AirDrop + Handoff + Text):
+    - Webpage/video URLs -> open immediately in laptop browser (Handoff!)
+    - 1 or more photos/videos/PDFs/files -> save 100% lossless to customizable drop_dir + desktop toast + auto-open folder!
+    - Plain text -> copy straight to laptop Ctrl+V + desktop toast!"""
+    cfg = _verify_quick_key(k)
+    dest = Path(cfg.get("drop_dir", str(DROP_DIR))).expanduser()
+    auto_open = bool(cfg.get("send_auto_open_folder", True))
+    ctype = (request.headers.get("content-type") or "").lower()
+
+    shared_texts: list[str] = []
+    saved_paths: list[Path] = []
+    total_bytes = 0
+
+    if u and u.strip():
+        shared_texts.append(u.strip())
+    if text and text.strip():
+        shared_texts.append(text.strip())
+
+    async def _handle_upload_file(uf: Any) -> None:
+        nonlocal total_bytes
+        fname = getattr(uf, "filename", "") or ""
+        part_ct = (getattr(uf, "content_type", "") or "").lower()
+        first_chunk = await uf.read(65536)
+        if not first_chunk:
+            return
+        # Detect small text/URL/.webloc/.url uploads (e.g. Safari/YouTube/Notes share) vs real binary/document files
+        ext_low = Path(fname).suffix.lower() if fname else ""
+        is_url_or_text_part = (
+            (part_ct.startswith("text/") or ext_low in (".webloc", ".url", ".txt", ""))
+            and not is_image_bytes(first_chunk)
+            and not first_chunk.startswith((b"%PDF-", b"PK\x03\x04"))
+            and not (len(first_chunk) >= 12 and first_chunk[4:8] == b"ftyp")
+            and len(first_chunk) <= 4096
+        )
+        if is_url_or_text_part:
+            rest = await uf.read(65536)
+            if not rest:
+                decoded = first_chunk.decode("utf-8", errors="ignore").strip()
+                if decoded and (ext_low in (".webloc", ".url", "") or _extract_shared_url(decoded)):
+                    shared_texts.append(decoded)
+                    return
+                # Explicit named .txt file without a URL -> save as a real file so user gets their .txt file!
+                if decoded and ext_low == ".txt" and fname.lower() not in ("text.txt", "clipboard.txt", "shortcut input.txt"):
+                    dest.mkdir(parents=True, exist_ok=True)
+                    out_p = _unique_drop_path(dest, fname, part_ct, first_chunk)
+                    out_p.write_bytes(first_chunk)
+                    saved_paths.append(out_p)
+                    total_bytes += len(first_chunk)
+                    return
+                if decoded:
+                    shared_texts.append(decoded)
+                    return
+            # Larger than 4 KB -> save as real file
+            dest.mkdir(parents=True, exist_ok=True)
+            out_p = _unique_drop_path(dest, fname, part_ct, first_chunk)
+            with open(out_p, "wb") as f:
+                f.write(first_chunk)
+                f.write(rest)
+                written = len(first_chunk) + len(rest)
+                while True:
+                    chunk = await uf.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    written += len(chunk)
+            saved_paths.append(out_p)
+            total_bytes += written
+            return
+
+        # Real lossless file (photo, HEIC, 4K video, PDF, DOCX, ZIP, etc.) -> stream in 1 MB chunks
+        dest.mkdir(parents=True, exist_ok=True)
+        out_p = _unique_drop_path(dest, fname, part_ct, first_chunk)
+        written = 0
+        with open(out_p, "wb") as f:
+            f.write(first_chunk)
+            written += len(first_chunk)
+            while True:
+                chunk = await uf.read(1024 * 1024)
+                if not chunk:
+                    break
+                f.write(chunk)
+                written += len(chunk)
+        saved_paths.append(out_p)
+        total_bytes += written
+
+    if request.method == "POST":
+        if "multipart/form-data" in ctype or "application/x-www-form-urlencoded" in ctype:
+            try:
+                form = await request.form()
+                for _fk, fv in form.multi_items():
+                    if hasattr(fv, "read"):
+                        await _handle_upload_file(fv)
+                    elif isinstance(fv, str) and fv.strip():
+                        shared_texts.append(fv.strip())
+            except Exception as exc:
+                return Response(content=f"Upload error: {exc}", media_type="text/plain; charset=utf-8", status_code=400)
+        else:
+            raw = await request.body()
+            if raw:
+                if is_image_bytes(raw) or raw.startswith((b"%PDF-", b"PK\x03\x04")) or (len(raw) >= 12 and raw[4:8] == b"ftyp") or ctype.startswith(("image/", "video/", "audio/", "application/pdf", "application/octet-stream")):
+                    dest.mkdir(parents=True, exist_ok=True)
+                    out_p = _unique_drop_path(dest, "", ctype, raw[:64])
+                    out_p.write_bytes(raw)
+                    saved_paths.append(out_p)
+                    total_bytes += len(raw)
+                else:
+                    decoded = raw.decode("utf-8", errors="ignore").strip()
+                    if decoded.startswith("{"):
+                        try:
+                            import json as _json
+                            obj = _json.loads(decoded)
+                            if isinstance(obj, dict):
+                                for key in ("url", "text", "data", "content"):
+                                    if obj.get(key):
+                                        shared_texts.append(str(obj[key]).strip())
+                                        break
+                                else:
+                                    vals = [str(v).strip() for v in obj.values() if v is not None and str(v).strip()]
+                                    if vals:
+                                        shared_texts.append(vals[0])
+                            else:
+                                shared_texts.append(decoded)
+                        except Exception:
+                            shared_texts.append(decoded)
+                    elif decoded:
+                        shared_texts.append(decoded)
+
+    # 1. If real files were saved -> lossless AirDrop flow!
+    if saved_paths:
+        import asyncio
+
+        fixed_audio = 0
+        for sp in saved_paths:
+            if sp.suffix.lower() in (".mov", ".mp4", ".m4v"):
+                if await asyncio.to_thread(_fix_iphone_spatial_audio_video, sp):
+                    fixed_audio += 1
+        total_bytes = sum(sp.stat().st_size for sp in saved_paths if sp.exists())
+        mb = total_bytes / (1024 * 1024)
+        size_str = f"{mb:.1f} MB" if mb >= 1.0 else f"{max(1, total_bytes // 1024)} KB"
+        fix_note = " · 已自动兼容音轨" if fixed_audio else ""
+        if len(saved_paths) == 1:
+            notify_desktop(
+                f"🪂 AirDrop 已收到：{saved_paths[0].name}",
+                f"{size_str}{fix_note} · 已保存至 {dest.name}",
+            )
+            msg = f"Saved {saved_paths[0].name} ({size_str}) to {dest}"
+        else:
+            notify_desktop(
+                f"🪂 AirDrop 已收到 {len(saved_paths)} 个文件 ({size_str})",
+                f"已无损保存至 {dest}{fix_note}",
+            )
+            msg = f"Saved {len(saved_paths)} files ({size_str}) to {dest}"
+        if auto_open:
+            _open_drop_folder_with_cooldown(dest, saved_paths)
+        try:
+            with open(DB_PATH.parent / "clip_sync.log", "a", encoding="utf-8") as lf:
+                lf.write(
+                    f"[{time.strftime('%H:%M:%S')}] POST /q/send FILES count={len(saved_paths)} "
+                    f"bytes={total_bytes} fixed_audio={fixed_audio} dest={str(dest)!r}\n"
+                )
+        except Exception:
+            pass
+        return Response(content=msg, media_type="text/plain; charset=utf-8")
+
+    # 2. If text/URL was shared -> Handoff URL to PC browser, else copy text to PC Ctrl+V!
+    if shared_texts:
+        combined = "\n".join(shared_texts).strip()
+        url = _extract_shared_url(combined)
+        if url:
+            res = open_app_or_url(url)
+            notify_desktop("🌐 已在电脑大屏打开网页", url[:120])
+            try:
+                with open(DB_PATH.parent / "clip_sync.log", "a", encoding="utf-8") as lf:
+                    lf.write(f"[{time.strftime('%H:%M:%S')}] POST /q/send URL ok={res.get('ok')} url={url[:80]!r}\n")
+            except Exception:
+                pass
+            return Response(content=f"Opened on laptop: {url}", media_type="text/plain; charset=utf-8")
+
+        set_clipboard(combined)
+        notify_desktop(f"📋 已收到手机分享文字（{len(combined)} 字）", "已复制到电脑剪贴板，直接按 Ctrl + V！")
+        try:
+            with open(DB_PATH.parent / "clip_sync.log", "a", encoding="utf-8") as lf:
+                lf.write(f"[{time.strftime('%H:%M:%S')}] POST /q/send TEXT chars={len(combined)}\n")
+        except Exception:
+            pass
+        return Response(content=f"Copied {len(combined)} chars to laptop Ctrl+V!", media_type="text/plain; charset=utf-8")
+
+    return Response(content="Nothing received", media_type="text/plain; charset=utf-8", status_code=400)
+
+
 @app.get("/q/open")
 @app.post("/q/open")
 async def quick_open_url(request: Request, k: str = Query(...), u: str | None = Query(default=None)):
@@ -1092,6 +1639,8 @@ async def api_quick_links(request: Request, cfg: dict = Depends(require_auth)):
         {"name": "⚡ 智能双向剪贴板同步 (敲三下1键包办双向!)", "url": f"{base}/q/clip/sync?k={k}"},
         {"name": "📋 Copy From PC — 电脑文字/截图 → 贴手机 (GET)", "url": f"{base}/q/clip?k={k}"},
         {"name": "📋 Paste To PC — 手机文字/截图 → 电脑Ctrl+V (POST Form)", "url": f"{base}/q/clip?k={k}"},
+        {"name": "📩 短信验证码自动进电脑 Ctrl+V (iPhone 后台 Automation POST)", "url": f"{base}/q/otp?k={k}"},
+        {"name": "🪂 Send to PC — 无损 AirDrop 批量原图/视频/文件 + 网页大屏打开 (POST Form)", "url": f"{base}/q/send?k={k}"},
         {"name": "📺 手机链接 → 电脑大屏打开 (POST Body)", "url": f"{base}/q/open?k={k}"},
         {"name": "👀 1秒偷看电脑实时屏幕 (GET + Quick Look)", "url": f"{base}/q/screen?k={k}"},
         {"name": "😴 晚安30分钟定时休眠开关 (再点取消)", "url": f"{base}/q/goodnight?k={k}"},

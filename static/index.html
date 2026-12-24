@@ -1,11 +1,14 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#0f172a" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1120" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="PocketPilot" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="apple-touch-icon" href="/static/icon-192.png" />
+  <link rel="icon" type="image/png" href="/static/icon-192.png" />
   <link rel="manifest" href="/manifest.json" />
   <title>PocketPilot</title>
   <link rel="stylesheet" href="/static/app.css" />
@@ -14,194 +17,210 @@
   <!-- PIN Lock Screen -->
   <div id="lockScreen" class="lock-screen hidden">
     <div class="lock-card">
-      <div class="lock-logo">🤖</div>
+      <img src="/static/icon-192.png" alt="PocketPilot" class="lock-logo-img" />
       <h1>PocketPilot</h1>
-      <p>Enter your personal PIN to control your laptop</p>
+      <p>输入电脑配对 PIN 码解锁遥控（默认 2026）</p>
       <input id="pinInput" class="pin-input" type="password" inputmode="numeric" maxlength="10" placeholder="••••" />
       <div id="pinError" class="pin-error"></div>
-      <button id="pinLoginBtn" class="btn btn-primary btn-full">Unlock Laptop</button>
+      <button id="pinLoginBtn" class="btn btn-primary btn-full">解锁电脑 · Unlock</button>
     </div>
   </div>
 
-  <!-- Main Mobile Shell -->
+  <!-- Main Mobile App Shell -->
   <div id="appShell" class="app-shell hidden">
-    <div class="topbar">
+    <header class="topbar">
       <div class="brand">
-        <span class="brand-dot"></span>
-        <span>PocketPilot</span>
+        <img src="/static/icon-192.png" alt="" class="brand-ico" />
+        <div>
+          <div class="brand-title">PocketPilot</div>
+          <div class="brand-sub"><span class="brand-dot"></span> 电脑已在线 · Connected</div>
+        </div>
       </div>
       <div class="row">
-        <button id="openLiveBtn" class="live-pill" onclick="openLiveOverlay()">🎙️ Live 语音</button>
-        <span id="providerPill" class="pill">Ollama</span>
+        <button id="openLiveBtn" class="live-pill" onclick="openLiveOverlay()">🎙️ 语音</button>
+        <button class="icon-btn" onclick="openSettingsSheet()" title="设置与电脑健康">⚙️</button>
       </div>
+    </header>
+
+    <!-- One-line Add to Home Screen Banner (auto-hidden once installed as standalone App) -->
+    <div id="installBanner" class="install-banner hidden">
+      <span id="installText">📱 点底部 分享 ↑ → <strong>Add to Home Screen</strong>，秒变桌面独立 App</span>
+      <button class="banner-close" onclick="dismissInstallBanner()" aria-label="Close">×</button>
     </div>
 
     <!-- Global Pending Safety Approvals Banner -->
     <div id="approvalBar" class="approval-bar hidden"></div>
 
-    <!-- Tab Content -->
-    <div class="tab-content" id="tabContainer">
-      <!-- TAB 1: AI AGENT CHAT -->
-      <section id="tab-chat" class="tab-pane chat-pane active">
-        <div class="chat-chips">
-          <button class="chip" data-prompt="Find my latest PDF report and send it to me">🔍 Send Latest PDF</button>
-          <button class="chip" data-prompt="Take a screenshot of my laptop right now">🖥️ Live Screen</button>
-          <button class="chip" data-prompt="Check my laptop CPU, RAM, GPU temp and battery">📊 PC Status</button>
-          <button class="chip" data-prompt="Summarize my latest lecture PDF into 5 bullet notes + 3 quiz questions">📚 Quiz from PDF</button>
-          <button class="chip" data-prompt="Run gaming boost mode">🎮 Gaming Boost</button>
-          <button class="chip" data-prompt="Watch my laptop and notify me when the current task finishes">⏱️ Notify When Done</button>
+    <!-- Main Scrollable Tab Content -->
+    <main class="tab-content" id="tabContainer">
+      <!-- TAB 1 (DEFAULT): BEGINNER-FRIENDLY REMOTE HOME -->
+      <section id="tab-remote" class="tab-pane active">
+        <!-- Compact Live PC Glance Bar -->
+        <div class="mini-status-bar" onclick="openSettingsSheet()">
+          <span class="mini-stat" id="miniBat">🔋 --</span>
+          <span class="mini-sep">·</span>
+          <span class="mini-stat" id="miniRam">🧠 --</span>
+          <span class="mini-sep">·</span>
+          <span class="mini-stat" id="miniDisk">💾 --</span>
+          <span class="mini-more">详情 ›</span>
         </div>
-        <div id="chatMessages" class="chat-messages"></div>
-        <div class="chat-input-bar">
-          <button id="voiceBtn" class="btn btn-sm" title="Voice input">🎤</button>
-          <input id="chatInput" class="input" placeholder="Ask your laptop anything..." autocomplete="off" />
-          <button id="chatSendBtn" class="btn btn-primary btn-sm">Send</button>
-        </div>
-      </section>
 
-      <!-- TAB 2: REMOTE, SCENES & TRACKPAD -->
-      <section id="tab-remote" class="tab-pane">
+        <!-- Volume, Brightness & Media Card -->
+        <div class="card hero-card">
+          <div class="card-title"><span>🔊 音量与屏幕亮度</span></div>
+          <div class="slider-row">
+            <span class="sl-ico">🔊</span>
+            <input id="volSlider" type="range" min="0" max="100" value="50" />
+            <span id="volVal" class="sl-val">50%</span>
+          </div>
+          <div class="slider-row">
+            <span class="sl-ico">☀️</span>
+            <input id="brightSlider" type="range" min="5" max="100" value="70" />
+            <span id="brightVal" class="sl-val">70%</span>
+          </div>
+          <div class="media-bar">
+            <button class="media-btn" onclick="sendMedia('prev')" title="上一首">⏮</button>
+            <button class="media-btn media-play" onclick="sendMedia('play_pause')" title="播放/暂停">⏯</button>
+            <button class="media-btn" onclick="sendMedia('next')" title="下一首">⏭</button>
+            <button class="media-btn" onclick="sendMedia('mute')" title="静音开关">🔇</button>
+          </div>
+        </div>
+
+        <!-- 4 Big 1-Tap Scene Cards -->
         <div class="card">
-          <div class="card-title"><span>✨ 1-Tap Smart Scenes</span></div>
-          <div class="grid-2">
-            <button class="scene-btn" onclick="triggerScene('valo_mode')">
-              <span class="sc-ico">🎯</span>
-              <span class="sc-name">Valo Mode</span>
-              <span class="sc-desc">满亮100% · 音30 · 开关切换</span>
-            </button>
-            <button class="scene-btn" onclick="triggerScene('bed_movie')">
+          <div class="card-title"><span>✨ 一键场景 · Quick Scenes</span></div>
+          <div class="grid-2" style="margin-bottom:10px;">
+            <button class="scene-btn sc-movie" onclick="triggerScene('bed_movie')">
               <span class="sc-ico">🎬</span>
-              <span class="sc-name">Bed / Movie</span>
-              <span class="sc-desc">Dim 30% · Vol 10%</span>
+              <span class="sc-name">追剧模式</span>
+              <span class="sc-desc">亮度 30% · 音量 10%</span>
             </button>
-            <button class="scene-btn" onclick="triggerScene('gaming_boost')">
-              <span class="sc-ico">🎮</span>
-              <span class="sc-name">Gaming Boost</span>
-              <span class="sc-desc">Clear bloat · Perf mode</span>
-            </button>
-            <button class="scene-btn" onclick="triggerScene('away_lock')">
+            <button class="scene-btn sc-lock" onclick="triggerScene('away_lock')">
               <span class="sc-ico">🔒</span>
-              <span class="sc-name">Away Lock</span>
-              <span class="sc-desc">Mute · Instant lock</span>
+              <span class="sc-name">一键锁屏</span>
+              <span class="sc-desc">立刻静音并锁定电脑</span>
+            </button>
+            <button class="scene-btn sc-dark" onclick="sendPower('display_off', 0)">
+              <span class="sc-ico">🌑</span>
+              <span class="sc-name">立刻熄屏</span>
+              <span class="sc-desc">黑屏省电 · 动鼠标即亮</span>
+            </button>
+            <button class="scene-btn sc-game" onclick="triggerScene('valo_mode')">
+              <span class="sc-ico">🎯</span>
+              <span class="sc-name">游戏开关</span>
+              <span class="sc-desc">满亮 100% · 音量 30%</span>
             </button>
           </div>
-        </div>
-
-        <div class="card">
-          <div class="card-title">
-            <span>👀 Live Laptop Screen</span>
-            <button class="btn btn-sm" onclick="refreshLiveScreen()">↻ Snap</button>
+          <div class="grid-3">
+            <button class="btn btn-sm" onclick="triggerScene('gaming_boost')">🎮 游戏加速</button>
+            <button class="btn btn-sm" onclick="triggerScene('study_mode')">📚 学习专注</button>
+            <button class="btn btn-sm" onclick="sendPower('sleep', 30)">😴 30m休眠</button>
           </div>
-          <img id="liveScreenImg" class="screen-preview" alt="Tap Snap to view screen" onclick="openLightbox(this.src)" />
         </div>
 
+        <!-- Live Screen Peek -->
         <div class="card">
           <div class="card-title">
-            <span>📱 Wireless Trackpad & Keyboard</span>
-            <span style="font-size:11px;color:var(--muted);">Drag · Tap to click</span>
+            <span>👀 实时看电脑屏幕</span>
+            <button class="btn btn-primary btn-sm" onclick="refreshLiveScreen()">📸 刷新画面</button>
+          </div>
+          <img id="liveScreenImg" class="screen-preview" alt="点击右上角「刷新画面」查看电脑当前屏幕" onclick="openLightbox(this.src)" />
+        </div>
+
+        <!-- Wireless Trackpad & Keyboard -->
+        <div class="card">
+          <div class="card-title">
+            <span>🖱️ 无线触控板 & 键盘</span>
+            <span class="hint-txt">滑动移鼠标 · 轻点左键</span>
           </div>
           <div id="trackpad" class="trackpad">
-            <strong>Touch Trackpad</strong>
-            <span>Slide finger to move cursor · Tap = Click</span>
+            <strong>手机触控板 · Trackpad</strong>
+            <span>单指滑动移动指针 · 轻触点击</span>
           </div>
           <div class="grid-4" style="margin-bottom:10px;">
-            <button class="btn btn-sm" onclick="sendClick('left', false)">Left</button>
-            <button class="btn btn-sm" onclick="sendClick('left', true)">2× Click</button>
-            <button class="btn btn-sm" onclick="sendClick('right', false)">Right</button>
-            <button class="btn btn-sm" onclick="sendScroll(3)">Scroll ▲</button>
+            <button class="btn btn-sm" onclick="sendClick('left', false)">左键</button>
+            <button class="btn btn-sm" onclick="sendClick('left', true)">双击</button>
+            <button class="btn btn-sm" onclick="sendClick('right', false)">右键</button>
+            <button class="btn btn-sm" onclick="sendScroll(3)">上滚 ▲</button>
           </div>
           <div class="row" style="margin-bottom:8px;">
-            <input id="kbInput" class="input" placeholder="Type onto laptop screen..." />
-            <button class="btn btn-primary btn-sm" onclick="sendType(false)">Type</button>
+            <input id="kbInput" class="input" placeholder="打字直接输入到电脑光标处..." />
+            <button class="btn btn-primary btn-sm" onclick="sendType(false)">输入</button>
             <button class="btn btn-emerald btn-sm" onclick="sendType(true)">↵</button>
           </div>
           <div class="row-wrap">
-            <button class="btn btn-sm" onclick="sendKey('space')">Space</button>
+            <button class="btn btn-sm" onclick="sendKey('space')">空格</button>
             <button class="btn btn-sm" onclick="sendKey('left')">◀</button>
             <button class="btn btn-sm" onclick="sendKey('right')">▶</button>
-            <button class="btn btn-sm" onclick="sendKey('f')">Full (F)</button>
+            <button class="btn btn-sm" onclick="sendKey('f')">全屏 F</button>
             <button class="btn btn-sm" onclick="sendKey('esc')">Esc</button>
-            <button class="btn btn-sm" onclick="sendKey('alt_tab')">Alt+Tab</button>
-            <button class="btn btn-sm" onclick="sendKey('win_d')">Desktop</button>
-            <button class="btn btn-sm" onclick="sendScroll(-3)">Scroll ▼</button>
+            <button class="btn btn-sm" onclick="sendKey('alt_tab')">切窗口</button>
+            <button class="btn btn-sm" onclick="sendKey('win_d')">回桌面</button>
+            <button class="btn btn-sm" onclick="sendScroll(-3)">下滚 ▼</button>
           </div>
         </div>
 
-        <div class="card">
-          <div class="card-title"><span>🔊 Volume, Media & Brightness</span></div>
-          <div class="slider-row">
-            <span>🔊</span>
-            <input id="volSlider" type="range" min="0" max="100" value="50" />
-            <span id="volVal">50%</span>
+        <!-- Collapsible Quick Apps & Open Link -->
+        <details class="card accordion">
+          <summary class="accordion-head">🚀 快捷打开电脑应用 & 网页</summary>
+          <div class="accordion-body">
+            <div id="launcherGrid" class="grid-4" style="margin-bottom:10px;"></div>
+            <div class="row">
+              <input id="openUrlInput" class="input" placeholder="粘贴网址在电脑浏览器打开..." />
+              <button class="btn btn-primary btn-sm" onclick="openCustomUrl()">打开</button>
+            </div>
           </div>
-          <div class="slider-row">
-            <span>☀️</span>
-            <input id="brightSlider" type="range" min="5" max="100" value="70" />
-            <span id="brightVal">70%</span>
-          </div>
-          <div class="grid-4">
-            <button class="btn btn-sm" onclick="sendMedia('prev')">⏮</button>
-            <button class="btn btn-primary btn-sm" onclick="sendMedia('play_pause')">⏯</button>
-            <button class="btn btn-sm" onclick="sendMedia('next')">⏭</button>
-            <button class="btn btn-sm" onclick="sendMedia('mute')">🔇</button>
-          </div>
-        </div>
+        </details>
 
-        <div class="card">
-          <div class="card-title"><span>🚀 Quick Apps & Open Link on Laptop</span></div>
-          <div id="launcherGrid" class="grid-4" style="margin-bottom:10px;"></div>
-          <div class="row">
-            <input id="openUrlInput" class="input" placeholder="Paste YouTube or web link..." />
-            <button class="btn btn-primary btn-sm" onclick="openCustomUrl()">Open</button>
+        <!-- Collapsible Power & Sleep Timers -->
+        <details class="card accordion">
+          <summary class="accordion-head">⚡ 电源控制 & 定时关机</summary>
+          <div class="accordion-body">
+            <div class="grid-3" style="margin-bottom:8px;">
+              <button class="btn btn-sm" onclick="sendPower('lock', 0)">🔒 锁屏</button>
+              <button class="btn btn-sm" onclick="sendPower('display_off', 0)">🌑 熄屏</button>
+              <button class="btn btn-amber btn-sm" onclick="sendPower('sleep', 0)">😴 立刻休眠</button>
+            </div>
+            <div class="grid-3">
+              <button class="btn btn-sm" onclick="sendPower('sleep', 30)">30分钟休眠</button>
+              <button class="btn btn-danger btn-sm" onclick="sendPower('shutdown', 45)">45分钟关机</button>
+              <button class="btn btn-emerald btn-sm" onclick="sendPower('cancel_shutdown', 0)">取消关机</button>
+            </div>
           </div>
-        </div>
-
-        <div class="card">
-          <div class="card-title"><span>⚡ Power & Sleep Timers</span></div>
-          <div class="grid-3" style="margin-bottom:8px;">
-            <button class="btn btn-sm" onclick="sendPower('lock', 0)">🔒 Lock</button>
-            <button class="btn btn-sm" onclick="sendPower('display_off', 0)">🌑 Screen Off</button>
-            <button class="btn btn-amber btn-sm" onclick="sendPower('sleep', 0)">😴 Sleep</button>
-          </div>
-          <div class="grid-3">
-            <button class="btn btn-sm" onclick="sendPower('sleep', 30)">Sleep 30m</button>
-            <button class="btn btn-danger btn-sm" onclick="sendPower('shutdown', 45)">Shut 45m</button>
-            <button class="btn btn-emerald btn-sm" onclick="sendPower('cancel_shutdown', 0)">Cancel Shut</button>
-          </div>
-        </div>
+        </details>
       </section>
 
-      <!-- TAB 3: FILES, CLIPBOARD & OFFLINE PDF MAGIC -->
+      <!-- TAB 2: FILES, CLIPBOARD & OFFLINE PDF -->
       <section id="tab-files" class="tab-pane">
         <div class="card">
-          <div class="card-title"><span>📋 Instant 2-Way Clipboard</span></div>
+          <div class="card-title"><span>📋 双向文字剪贴板</span></div>
           <div class="row" style="margin-bottom:8px;">
-            <input id="clipInput" class="input" placeholder="Text/link to copy to laptop..." />
-            <button class="btn btn-primary btn-sm" onclick="pushClipboard()">→ PC</button>
+            <input id="clipInput" class="input" placeholder="输入文字/链接发到电脑 Ctrl+V..." />
+            <button class="btn btn-primary btn-sm" onclick="pushClipboard()">发电脑</button>
           </div>
-          <button class="btn btn-sm btn-full" onclick="pullClipboard()">📥 Grab Laptop Clipboard → Phone</button>
+          <button class="btn btn-sm btn-full" onclick="pullClipboard()">📥 获取电脑剪贴板 → 贴到手机</button>
         </div>
 
         <div class="card">
-          <div class="card-title"><span>📸 Phone → PC Drop & Photo-to-PDF</span></div>
+          <div class="card-title"><span>🪂 传照片/文件到电脑 & 转 PDF</span></div>
           <input id="uploadInput" type="file" multiple class="input" style="margin-bottom:8px;" />
           <div class="grid-2">
-            <button class="btn btn-primary btn-sm" onclick="uploadFiles(false)">⬆️ Send to Laptop</button>
-            <button class="btn btn-emerald btn-sm" onclick="uploadFiles(true)">📚 Photos → 1 PDF</button>
+            <button class="btn btn-primary btn-sm" onclick="uploadFiles(false)">⬆️ 原画传到电脑</button>
+            <button class="btn btn-emerald btn-sm" onclick="uploadFiles(true)">📚 照片合成 1 个 PDF</button>
           </div>
           <div style="margin-top:8px;">
-            <button class="btn btn-sm btn-full" onclick="convertRecentDropPhotos()">✨ Combine Recent Dropped Photos → PDF</button>
+            <button class="btn btn-sm btn-full" onclick="convertRecentDropPhotos()">✨ 把最近传的照片合并成 PDF</button>
           </div>
         </div>
 
         <div class="card">
           <div class="card-title">
-            <span>🔍 Smart PC File Finder & PDF Tools</span>
-            <button id="mergePdfBtn" class="btn btn-emerald btn-sm hidden" onclick="mergeSelectedPdfs()">Merge PDFs</button>
+            <span>🔍 搜电脑文件下载到手机</span>
+            <button id="mergePdfBtn" class="btn btn-emerald btn-sm hidden" onclick="mergeSelectedPdfs()">合并 PDF</button>
           </div>
           <div class="row" style="margin-bottom:10px;">
-            <input id="fileSearchInput" class="input" placeholder="Search PDF, report, slides, notes..." />
-            <button class="btn btn-primary btn-sm" onclick="searchPcFiles()">Search</button>
+            <input id="fileSearchInput" class="input" placeholder="搜文件名（如 report、PDF、课件）..." />
+            <button class="btn btn-primary btn-sm" onclick="searchPcFiles()">搜索</button>
           </div>
           <div id="quickFolders" class="row-wrap" style="margin-bottom:10px;"></div>
           <div id="currentPathBar" style="font-size:11px;color:var(--muted);margin-bottom:8px;word-break:break-all;"></div>
@@ -209,80 +228,118 @@
         </div>
       </section>
 
-      <!-- TAB 4: SYSTEM, WATCHER & SETTINGS -->
-      <section id="tab-system" class="tab-pane">
+      <!-- TAB 3: AI AGENT CHAT -->
+      <section id="tab-chat" class="tab-pane chat-pane">
+        <div class="chat-chips">
+          <button class="chip" data-prompt="帮我找最新的报告 PDF 发给我">🔍 找报告发我</button>
+          <button class="chip" data-prompt="看看电脑屏幕">👀 看看电脑屏幕</button>
+          <button class="chip" data-prompt="查一下电脑状态和电量">📊 查电脑状态</button>
+          <button class="chip" data-prompt="Summarize my latest PDF into 5 bullet notes + 3 quiz questions">📚 总结最新 PDF</button>
+          <button class="chip" data-prompt="帮我开启游戏加速模式">🎮 游戏加速</button>
+          <button class="chip" data-prompt="Watch my laptop and notify me when the current task finishes">⏱️ 跑完通知我</button>
+        </div>
+        <div id="chatMessages" class="chat-messages"></div>
+        <div class="chat-input-bar">
+          <button id="voiceBtn" class="btn btn-sm" title="语音输入">🎤</button>
+          <input id="chatInput" class="input" placeholder="直接打字或语音控电脑..." autocomplete="off" />
+          <button id="chatSendBtn" class="btn btn-primary btn-sm">发送</button>
+        </div>
+      </section>
+    </main>
+
+    <!-- Clean 3-Tab Bottom Navigation -->
+    <nav class="bottom-nav">
+      <button class="nav-btn active" data-tab="remote"><span class="ico">🎛️</span><span>遥控</span></button>
+      <button class="nav-btn" data-tab="files"><span class="ico">📁</span><span>文件</span></button>
+      <button class="nav-btn" data-tab="chat"><span class="ico">🤖</span><span>AI 助手</span></button>
+    </nav>
+  </div>
+
+  <!-- Slide-Over Settings & System Health Sheet (keeps home screen clean for beginners!) -->
+  <div id="settingsSheet" class="sheet-overlay hidden" onclick="if(event.target===this)closeSettingsSheet()">
+    <div class="sheet-panel">
+      <div class="sheet-head">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span style="font-size:17px;font-weight:800;">⚙️ 电脑状态与高级设置</span>
+          <span id="providerPill" class="pill">Ollama</span>
+        </div>
+        <button class="btn btn-sm" onclick="closeSettingsSheet()">关闭</button>
+      </div>
+
+      <div class="sheet-body" id="tab-system">
         <div class="card">
           <div class="card-title">
-            <span>📊 Live Laptop Health</span>
+            <span>📊 电脑实时健康 · PC Health</span>
             <button class="btn btn-sm" onclick="refreshVitals()">↻</button>
           </div>
           <div class="grid-3" style="margin-bottom:10px;">
             <div class="stat-box"><div id="stCpu" class="stat-val">—</div><div class="stat-lbl">CPU</div></div>
-            <div class="stat-box"><div id="stRam" class="stat-val">—</div><div class="stat-lbl">RAM</div></div>
+            <div class="stat-box"><div id="stRam" class="stat-val">—</div><div class="stat-lbl">内存</div></div>
             <div class="stat-box"><div id="stGpu" class="stat-val">—</div><div class="stat-lbl">GPU</div></div>
           </div>
           <div class="grid-2">
-            <div class="stat-box"><div id="stBat" class="stat-val">—</div><div class="stat-lbl">Battery</div></div>
-            <div class="stat-box"><div id="stDisk" class="stat-val">—</div><div class="stat-lbl">C: Free</div></div>
+            <div class="stat-box"><div id="stBat" class="stat-val">—</div><div class="stat-lbl">电量</div></div>
+            <div class="stat-box"><div id="stDisk" class="stat-val">—</div><div class="stat-lbl">C 盘空闲</div></div>
           </div>
         </div>
 
-        <div class="card">
-          <div class="card-title"><span>⏱️ Notify Me When Done & Reminders</span></div>
-          <div class="row" style="margin-bottom:8px;">
-            <input id="watchLabel" class="input" placeholder="e.g. CapCut export / Download" />
-            <button class="btn btn-primary btn-sm" onclick="startWatcher(false)">Watch</button>
-            <button class="btn btn-amber btn-sm" onclick="startWatcher(true)">+Sleep</button>
+        <details class="card accordion">
+          <summary class="accordion-head">⏱️ 任务完成提醒 & 定时闹钟</summary>
+          <div class="accordion-body">
+            <div class="row" style="margin-bottom:8px;">
+              <input id="watchLabel" class="input" placeholder="如：剪映导出 / 下载任务" />
+              <button class="btn btn-primary btn-sm" onclick="startWatcher(false)">盯梢</button>
+              <button class="btn btn-amber btn-sm" onclick="startWatcher(true)">+休眠</button>
+            </div>
+            <div class="row" style="margin-bottom:8px;">
+              <input id="remText" class="input" placeholder="定时提醒内容..." />
+              <input id="remMin" class="input" type="number" value="20" style="width:76px;" />
+              <button class="btn btn-emerald btn-sm" onclick="addReminder()">设定</button>
+            </div>
+            <div id="watcherList"></div>
           </div>
-          <div class="row" style="margin-bottom:8px;">
-            <input id="remText" class="input" placeholder="Reminder note..." />
-            <input id="remMin" class="input" type="number" value="20" style="width:76px;" />
-            <button class="btn btn-emerald btn-sm" onclick="addReminder()">Set</button>
-          </div>
-          <div id="watcherList"></div>
-        </div>
+        </details>
 
-        <div class="card">
-          <div class="card-title">
-            <span>🧹 Top RAM Apps & Quick Cleaner</span>
-            <button class="btn btn-amber btn-sm" onclick="requestTempClean()">Clean Temp</button>
+        <details class="card accordion">
+          <summary class="accordion-head">🧹 高内存应用 & 一键清理缓存</summary>
+          <div class="accordion-body">
+            <div style="margin-bottom:10px;">
+              <button class="btn btn-amber btn-sm btn-full" onclick="requestTempClean()">🧹 清理 Windows 临时垃圾文件</button>
+            </div>
+            <div id="procList"></div>
           </div>
-          <div id="procList"></div>
-        </div>
+        </details>
 
-        <div class="card">
-          <div class="card-title"><span>🧠 AI Brain & Anywhere Telegram Settings</span></div>
-          <label style="font-size:12px;color:var(--muted);">AI Brain Provider</label>
-          <select id="cfgProvider" class="input" style="margin:4px 0 10px;">
-            <option value="ollama">Local Ollama (Offline · Local GPU/CPU)</option>
-            <option value="gemini">Google Gemini API (Free Cloud · 0% GPU)</option>
-            <option value="groq">Groq API (Free Ultra-Fast Cloud · 0% GPU)</option>
-          </select>
-          <input id="cfgOllamaModel" class="input" placeholder="Ollama model (e.g. qwen2.5:3b)" style="margin-bottom:8px;" />
-          <input id="cfgGeminiKey" class="input" type="password" placeholder="Optional: Paste free Gemini API Key" style="margin-bottom:8px;" />
-          <input id="cfgGroqKey" class="input" type="password" placeholder="Optional: Paste free Groq API Key" style="margin-bottom:8px;" />
-          <input id="cfgPin" class="input" type="password" placeholder="Change PIN (leave blank to keep)" style="margin-bottom:10px;" />
-          <button class="btn btn-primary btn-full" onclick="saveSettings()">💾 Save AI & PIN Settings</button>
-
-          <hr style="border:none;border-top:1px solid var(--border);margin:14px 0;" />
-          <div style="font-size:12px;font-weight:700;margin-bottom:6px;">✈️ Telegram Bot (Control on 4G/5G Anywhere)</div>
-          <div id="tgStatusLine" style="font-size:12px;color:var(--muted);margin-bottom:8px;">—</div>
-          <input id="cfgTgToken" class="input" placeholder="Paste @BotFather token..." style="margin-bottom:8px;" />
-          <button class="btn btn-emerald btn-full" onclick="detectTelegramFromPhone()">Auto-Detect My Telegram ID & Connect</button>
-          <div style="margin-top:10px;">
-            <button class="btn btn-danger btn-sm btn-full" onclick="clearChat()">🗑️ Clear Chat History</button>
+        <details class="card accordion">
+          <summary class="accordion-head">🧠 AI 大脑设置 & 修改 PIN 码</summary>
+          <div class="accordion-body">
+            <label style="font-size:12px;color:var(--muted);">AI 引擎选择</label>
+            <select id="cfgProvider" class="input" style="margin:4px 0 10px;">
+              <option value="ollama">本地 Ollama（离线免费 · 本地算力）</option>
+              <option value="gemini">Google Gemini API（云端免费 · 0% GPU）</option>
+              <option value="groq">Groq API（超快云端 · 0% GPU）</option>
+            </select>
+            <input id="cfgOllamaModel" class="input" placeholder="Ollama 模型（如 qwen2.5:3b）" style="margin-bottom:8px;" />
+            <input id="cfgGeminiKey" class="input" type="password" placeholder="可选：填入免费 Gemini API Key" style="margin-bottom:8px;" />
+            <input id="cfgGroqKey" class="input" type="password" placeholder="可选：填入免费 Groq API Key" style="margin-bottom:8px;" />
+            <input id="cfgPin" class="input" type="password" placeholder="修改解锁 PIN（不改请留空）" style="margin-bottom:10px;" />
+            <button class="btn btn-primary btn-full" onclick="saveSettings()">💾 保存设置</button>
+            <div style="margin-top:10px;">
+              <button class="btn btn-danger btn-sm btn-full" onclick="clearChat()">🗑️ 清空 AI 聊天记录</button>
+            </div>
           </div>
-        </div>
-      </section>
+        </details>
+
+        <details class="card accordion">
+          <summary class="accordion-head">✈️ 绑定 Telegram 远程控电脑（4G/5G 可用）</summary>
+          <div class="accordion-body">
+            <div id="tgStatusLine" style="font-size:12px;color:var(--muted);margin-bottom:8px;">—</div>
+            <input id="cfgTgToken" class="input" placeholder="粘贴 @BotFather 提供的 Bot Token..." style="margin-bottom:8px;" />
+            <button class="btn btn-emerald btn-full" onclick="detectTelegramFromPhone()">自动识别我的 Telegram ID 并绑定</button>
+          </div>
+        </details>
+      </div>
     </div>
-
-    <!-- Bottom Tab Navigation -->
-    <nav class="bottom-nav">
-      <button class="nav-btn active" data-tab="chat"><span class="ico">🤖</span><span>AI Chat</span></button>
-      <button class="nav-btn" data-tab="remote"><span class="ico">🎛️</span><span>Remote</span></button>
-      <button class="nav-btn" data-tab="files"><span class="ico">📁</span><span>Files</span></button>
-      <button class="nav-btn" data-tab="system"><span class="ico">⚙️</span><span>System</span></button>
-    </nav>
   </div>
 
   <!-- Live Continuous Voice Session Overlay -->
@@ -321,7 +378,7 @@
   <div id="toast" class="toast hidden"></div>
   <div id="lightbox" class="lightbox hidden" onclick="this.classList.add('hidden')">
     <img id="lightboxImg" src="" alt="Preview" />
-    <p style="color:#94a3b8;font-size:12px;margin-top:10px;">Tap anywhere to close</p>
+    <p style="color:#94a3b8;font-size:12px;margin-top:10px;">轻触任意处关闭</p>
   </div>
 
   <script src="/static/app.js"></script>

@@ -118,6 +118,13 @@ def main() -> None:
         def on_open_web(icon, item):
             webbrowser.open(f"http://127.0.0.1:{port}/")
 
+        def on_open_drop(icon, item):
+            from app.config import DROP_DIR
+            cur_cfg = load_config()
+            d = Path(cur_cfg.get("drop_dir", str(DROP_DIR))).expanduser()
+            d.mkdir(parents=True, exist_ok=True)
+            os.startfile(str(d))
+
         def on_restart(icon, item):
             server.should_exit = True
             icon.stop()
@@ -130,6 +137,7 @@ def main() -> None:
 
         menu = pystray.Menu(
             pystray.MenuItem("打开二维码与控制中心面板", on_open, default=True),
+            pystray.MenuItem("打开 AirDrop 文件接收目录", on_open_drop),
             pystray.MenuItem("打开手机版界面", on_open_web),
             pystray.MenuItem("重启 PocketPilot", on_restart),
             pystray.Menu.SEPARATOR,
@@ -137,6 +145,8 @@ def main() -> None:
         )
         tray = pystray.Icon("PocketPilot", _make_tray_icon(), f"PocketPilot 运行中 (端口 {port})", menu)
         tray_holder[0] = tray
+        from app.pc_controls import register_desktop_notifier
+        register_desktop_notifier(lambda title, msg: tray.notify(msg, title))
         tray.run()
     except Exception:
         _log("Tray error:\n" + traceback.format_exc())

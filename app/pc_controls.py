@@ -576,6 +576,140 @@ def set_clipboard(text: str) -> dict[str, Any]:
         return {"ok": False, "error": str(exc)}
 
 
+# ---------- Desktop Toast Notifications & Smart SMS OTP Extraction ----------
+
+import re as _re
+
+_desktop_notifier_cb = None
+
+
+def register_desktop_notifier(cb) -> None:
+    """Register a tray/desktop notification callback taking (title, message)."""
+    global _desktop_notifier_cb
+    _desktop_notifier_cb = cb
+
+
+def notify_desktop(title: str, message: str) -> bool:
+    """Show a non-intrusive Windows desktop toast notification without stealing focus."""
+    cb = _desktop_notifier_cb
+    if cb is not None:
+        def _fire():
+            try:
+                cb(title, message)
+            except Exception:
+                pass
+        _threading.Thread(target=_fire, daemon=True).start()
+        return True
+    return False
+
+
+_OTP_KEYWORD_RE = _re.compile(
+    r"(?:\b(?:otp|tac|code|pin|passcode|one[-\s]?time|onetime|verify|verification|2fa|auth(?:entication)?|security|login|sign[-\s]?in)\b"
+    r"|验证码|校验码|动态码|确认码|安全码|登录码|随机码|激活码|口令|认证码|短信码)",
+    _re.IGNORECASE,
+)
+
+_OTP_NOISE_PATTERNS = [
+    _re.compile(r"(?:RM|MYR|USD|SGD|CNY|RMB|\$|¥|€|£)\s*\d[\d,]*(?:\.\d+)?", _re.IGNORECASE),
+    _re.compile(r"\b(?:ref(?:erence)?|acct?|account|card|ending(?:\s+in)?|order|trx|txn|id)\s*[#:：.\-]?\s*\d{3,16}\b", _re.IGNORECASE),
+    _re.compile(r"(?:尾号|卡号|单号|订单号|流水号|编号)\s*[:：]?\s*\d{3,16}"),
+    _re.compile(r"\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b"),
+    _re.compile(r"\b\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\b"),
+    _re.compile(r"\b\d{1,2}:\d{2}(?::\d{2})?\b"),
+    _re.compile(r"(?:\+?\d{1,3}[-\s]?)?\b0?\d{2,4}[-\s]\d{2,4}[-\s]\d{3,4}\b"),
+    _re.compile(r"\b0\d-\d{7,8}\b"),
+    _re.compile(r"\+?\b\d{10,16}\b"),
+]
+
+
+def _extract_otp_sender(text: str) -> str:
+    m = _re.search(r"【([^】]{1,24})】", text)
+    if m:
+        return m.group(1).strip()
+    m = _re.match(r"^\s*(?:RM0(?:\.00)?\s+)?([A-Za-z][A-Za-z0-9 '&.\-]{1,24})\s*[:：]", text)
+    if m:
+        cand = m.group(1).strip()
+        if cand.lower() not in ("your", "use", "enter", "code", "otp", "tac", "verification", "security", "alert"):
+            return cand
+    for brand in (
+        "Maybank", "CIMB", "Public Bank", "RHB", "Hong Leong", "AmBank", "Bank Islam",
+        "Touch 'n Go", "TnG", "Grab", "Shopee", "Lazada", "Google", "Apple", "Microsoft",
+        "GitHub", "Discord", "Telegram", "WhatsApp", "WeChat", "Alipay", "Taobao", "TikTok",
+    ):
+        if brand.lower() in text.lower():
+            return brand
+    return ""
+
+
+def extract_otp_code(text: str, sender_hint: str = "") -> tuple[str | None, str]:
+    """Extract a 4-8 digit OTP/TAC verification code from an SMS message.
+    Returns (code, sender_label) or (None, '') if the message is not an OTP SMS."""
+    raw = (text or "").strip()
+    if not raw:
+        return None, ""
+
+    sender = (sender_hint or "").strip() or _extract_otp_sender(raw)
+
+    # 1. Bare 4-8 digit code sent directly (e.g. "482910" or "482-910" or "482 910")
+    bare = _re.fullmatch(r"(?:[A-Za-z]-)?(\d{4,8}|\d{3}[-\s]\d{3})", raw)
+    if bare:
+        return _re.sub(r"[-\s]", "", bare.group(1)), sender
+
+    # 2. Require at least one OTP/verification keyword so random marketing SMS never clobbers clipboard
+    if not _OTP_KEYWORD_RE.search(raw):
+        return None, ""
+
+    cleaned = raw
+    for pat in _OTP_NOISE_PATTERNS:
+        cleaned = pat.sub(" ", cleaned)
+
+    # 3a. Keyword strictly followed by connectors (is/:/为/是/spaces) + code (highest precision)
+    strict_kw_before = _re.search(
+        r"(?:otp|tac|(?:verification|security|login|sign[-\s]?in|auth(?:entication)?|one[-\s]?time)\s*(?:code|password|pin)|passcode|code|pin"
+        r"|动态验证码|验证码|校验码|动态码|确认码|安全码|登录码|随机码|激活码|认证码|口令)"
+        r"(?:[\s:：=\-（(\[]|(?:is|are|for|as|of|为|是|的)\b){0,8}(?:[A-Za-z]-)?(\d{4,8}|\d{3}[-\s]\d{3})(?!\d)",
+        cleaned,
+        _re.IGNORECASE,
+    )
+    if strict_kw_before:
+        return _re.sub(r"[-\s]", "", strict_kw_before.group(1)), sender
+
+    # 3b. Code directly BEFORE keyword ("G-394812 is your Google verification code" / "639201 is your OTP")
+    kw_after = _re.search(
+        r"(?<!\d)(?:[A-Za-z]-)?(\d{4,8}|\d{3}[-\s]\d{3})(?:[^0-9]{0,25}?)"
+        r"(?:is\s+your|as\s+your|for\s+your|为您的|是您的)?"
+        r"(?:[^0-9]{0,25}?)"
+        r"(?:otp|tac|code|pin|passcode|one[-\s]?time|verification|验证码|校验码|动态码|安全码)",
+        cleaned,
+        _re.IGNORECASE,
+    )
+    if kw_after:
+        return _re.sub(r"[-\s]", "", kw_after.group(1)), sender
+
+    # 4. Predicate connector ("... is 904128" / "...: 928374") when OTP keyword already confirmed in SMS
+    pred_match = _re.search(
+        r"(?:\bis\b|\bare\b|[:：]|为|是)\s*(?:[A-Za-z]-)?(\d{4,8}|\d{3}[-\s]\d{3})(?!\d)",
+        cleaned,
+        _re.IGNORECASE,
+    )
+    if pred_match:
+        return _re.sub(r"[-\s]", "", pred_match.group(1)), sender
+
+    # 5. Prefixed codes like "G-582910"
+    m = _re.search(r"\b[A-Za-z]-(\d{4,8})\b", cleaned)
+    if m:
+        return m.group(1), sender
+
+    # 6. Fallback: best 4-8 digit candidate left after stripping currency/dates/phones/refs
+    cands = [_re.sub(r"[-\s]", "", c) for c in _re.findall(r"(?<!\d)(\d{4,8}|\d{3}[-\s]\d{3})(?!\d)", cleaned)]
+    cands = [c for c in cands if not (len(c) == 4 and 2020 <= int(c) <= 2035)]
+    if not cands:
+        return None, ""
+    # Prefer 6-digit codes (standard TOTP/TAC/SMS OTP), then 4-digit, then others
+    cands.sort(key=lambda c: (0 if len(c) == 6 else (1 if len(c) == 4 else 2)))
+    return cands[0], sender
+
+
 # ---------- Smart 1-Gesture Bidirectional Clipboard Sync ----------
 
 import threading as _threading

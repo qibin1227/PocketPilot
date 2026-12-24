@@ -117,7 +117,41 @@ document.querySelectorAll('.nav-btn').forEach((btn) => {
   });
 });
 
+function openSettingsSheet() {
+  document.getElementById('settingsSheet').classList.remove('hidden');
+  refreshVitals();
+  loadSettings();
+}
+
+function closeSettingsSheet() {
+  document.getElementById('settingsSheet').classList.add('hidden');
+}
+
+function checkInstallBanner() {
+  const banner = document.getElementById('installBanner');
+  if (!banner) return;
+  const isStandalone = window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+  if (isStandalone || localStorage.getItem('pp_hide_install') === '1') return;
+  const ua = navigator.userAgent || '';
+  const txt = document.getElementById('installText');
+  if (/iPhone|iPad|iPod/i.test(ua)) {
+    txt.innerHTML = '📱 点底部 分享 <strong>↑</strong> → <strong>Add to Home Screen</strong>，秒变桌面独立 App';
+  } else if (/Android/i.test(ua)) {
+    txt.innerHTML = '📱 点浏览器菜单 <strong>⋮</strong> → <strong>添加到主屏幕</strong>，秒变桌面独立 App';
+  } else {
+    return;
+  }
+  banner.classList.remove('hidden');
+}
+
+function dismissInstallBanner() {
+  localStorage.setItem('pp_hide_install', '1');
+  const b = document.getElementById('installBanner');
+  if (b) b.classList.add('hidden');
+}
+
 async function bootApp() {
+  checkInstallBanner();
   await Promise.all([loadChatHistory(), loadSettings(), loadQuickFolders(), refreshVitals()]);
   initTrackpad();
   setInterval(pollApprovalsAndNotifications, 6000);
@@ -177,7 +211,7 @@ async function loadChatHistory() {
   if (!d.messages || !d.messages.length) {
     box.appendChild(renderMessage({
       role: 'assistant',
-      content: 'Hi! I’m PocketPilot running on your laptop. Ask me to find & send any file, summarize your uni PDFs, show your screen, or control your PC!',
+      content: '你好！我是运行在你电脑本地的 PocketPilot AI 助手。直接点上面的快捷气泡，或打字/语音让我找文件、总结 PDF、看电脑屏幕、调音量和场景！',
     }));
   } else {
     d.messages.forEach((m) => box.appendChild(renderMessage(m)));
@@ -614,6 +648,12 @@ async function refreshVitals() {
     document.getElementById('stGpu').textContent = v.gpu?.available ? `${v.gpu.temp_c}°C` : 'N/A';
     document.getElementById('stBat').textContent = v.battery_pct !== null ? `${v.battery_pct}%${v.battery_plugged ? '⚡' : ''}` : 'AC';
     document.getElementById('stDisk').textContent = v.disk_free_gb + ' GB';
+    const mb = document.getElementById('miniBat');
+    const mr = document.getElementById('miniRam');
+    const md = document.getElementById('miniDisk');
+    if (mb) mb.textContent = v.battery_pct !== null ? `🔋 ${v.battery_pct}%${v.battery_plugged ? '⚡' : ''}` : '🔌 接电中';
+    if (mr) mr.textContent = `🧠 ${v.ram_pct}%`;
+    if (md) md.textContent = `💾 ${v.disk_free_gb}G 空`;
 
     if (v.volume) {
       document.getElementById('volSlider').value = v.volume.level;
