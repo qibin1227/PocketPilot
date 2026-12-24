@@ -127,10 +127,15 @@
             <div id="emailOtpStatus" style="font-size:12px;font-weight:700;color:var(--muted);">未开启</div>
           </div>
           <ol style="margin-top:10px;">
-            <li>Gmail 用户点这里生成 1 个 <strong>16 位应用专用密码</strong>（需已开 Google 两步验证，可随时撤销）：
-              <a href="https://myaccount.google.com/apppasswords" target="_blank" style="color:var(--accent);font-weight:600;">myaccount.google.com/apppasswords ↗</a>
+            <li>点下面对应邮箱获取 <strong>16 位专用密码 / 授权码</strong>（纯本机直连、不经过任何第三方服务器、可随时撤销）：
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
+                <a class="btn" style="padding:5px 10px;font-size:12px;" href="https://myaccount.google.com/apppasswords" target="_blank">🔴 Gmail 16位密码 ↗</a>
+                <a class="btn" style="padding:5px 10px;font-size:12px;" href="https://account.apple.com/" target="_blank">🍎 iCloud 专用密码 ↗</a>
+                <a class="btn" style="padding:5px 10px;font-size:12px;" href="https://mail.qq.com/" target="_blank">🐧 QQ 邮箱授权码 ↗</a>
+                <a class="btn" style="padding:5px 10px;font-size:12px;" href="https://mail.163.com/" target="_blank">📮 163 邮箱授权码 ↗</a>
+              </div>
             </li>
-            <li>在下面填入邮箱地址和刚生成的 16 位密码（带空格直接粘贴也行），点<strong>测试并开启</strong>即可！</li>
+            <li style="margin-top:6px;">在下面填入邮箱地址和刚生成的密码（带空格直接粘贴即可），点<strong>测试并开启</strong>，之后每次收验证码 1～3 秒内自动进 <code>Ctrl+V</code>！</li>
           </ol>
           <input class="input" id="emailOtpAddr" placeholder="邮箱地址（如 yourname@gmail.com）" />
           <input class="input" id="emailOtpPass" type="password" placeholder="16 位应用专用密码（App Password，仅存于本机 data/config.json）" />

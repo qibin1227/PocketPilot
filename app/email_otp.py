@@ -353,7 +353,43 @@ class EmailOtpWatcher:
                     return 0
         return 0
 
-    def _check_new_messages(self, conn: imaplib.IMAP4_SSL, last_uid: int) -> int:
+    def _process_raw_email(self, raw_msg: bytes, wake_source: str = "", fetch_ms: int = 0) -> None:
+        subj, sender, body = parse_raw_email_for_otp(raw_msg)
+        res = deliver_otp_to_pc(body, sender_hint=sender, subject=subj, source="email")
+        if res.get("status") == "copied":
+            self.last_code_at = time.strftime("%H:%M:%S")
+            try:
+                with open(DB_PATH.parent / "clip_sync.log", "a", encoding="utf-8") as lf:
+                    lf.write(
+                        f"[{time.strftime('%H:%M:%S')}] OTP(email) TIMING wake={wake_source} fetch_ms={fetch_ms} bytes={len(raw_msg)}\n"
+                    )
+            except Exception:
+                pass
+
+    def _fetch_seq_fast(self, conn: imaplib.IMAP4_SSL, seq_num: int, last_uid: int, wake_source: str) -> int:
+        """1-RTT fast fetch of the newly arrived message by sequence number (skips UID SEARCH)."""
+        t0 = time.perf_counter()
+        ftyp, fdata = conn.fetch(str(seq_num), "(UID BODY.PEEK[]<0.65536>)")
+        if ftyp != "OK" or not fdata:
+            return last_uid
+        uid_found = last_uid
+        raw_msg = None
+        for item in fdata:
+            if isinstance(item, tuple) and len(item) >= 2:
+                hdr = item[0] if isinstance(item[0], (bytes, bytearray)) else b""
+                m = re.search(rb"UID\s+(\d+)", hdr, re.IGNORECASE)
+                if m:
+                    uid_found = int(m.group(1))
+                if isinstance(item[1], (bytes, bytearray)):
+                    raw_msg = bytes(item[1])
+        if raw_msg and uid_found > last_uid:
+            fetch_ms = int((time.perf_counter() - t0) * 1000)
+            self._process_raw_email(raw_msg, wake_source=wake_source, fetch_ms=fetch_ms)
+            return uid_found
+        return last_uid
+
+    def _check_new_messages(self, conn: imaplib.IMAP4_SSL, last_uid: int, wake_source: str = "search") -> int:
+        t0 = time.perf_counter()
         typ, data = conn.uid("SEARCH", None, f"UID {last_uid + 1}:*")
         if typ != "OK" or not data or not data[0]:
             return last_uid
@@ -371,8 +407,8 @@ class EmailOtpWatcher:
         # Process at most the 5 newest emails to avoid burst spikes
         for u in uids[-5:]:
             try:
-                # BODY.PEEK[] reads full message WITHOUT marking it as read!
-                ftyp, fdata = conn.uid("FETCH", str(u), "(BODY.PEEK[])")
+                # BODY.PEEK[]<0.65536> reads first 64 KB WITHOUT marking unread emails as read!
+                ftyp, fdata = conn.uid("FETCH", str(u), "(BODY.PEEK[]<0.65536>)")
                 if ftyp == "OK" and fdata:
                     raw_msg = None
                     for item in fdata:
@@ -380,29 +416,47 @@ class EmailOtpWatcher:
                             raw_msg = bytes(item[1])
                             break
                     if raw_msg:
-                        subj, sender, body = parse_raw_email_for_otp(raw_msg)
-                        res = deliver_otp_to_pc(body, sender_hint=sender, subject=subj, source="email")
-                        if res.get("status") == "copied":
-                            self.last_code_at = time.strftime("%H:%M:%S")
+                        fetch_ms = int((time.perf_counter() - t0) * 1000)
+                        self._process_raw_email(raw_msg, wake_source=wake_source, fetch_ms=fetch_ms)
             except Exception:
                 pass
         return max(last_uid, max(uids))
 
-    def _idle_wait(self, conn: imaplib.IMAP4_SSL, timeout_sec: float = 25.0) -> bool:
-        """Use RFC 2177 IMAP IDLE for sub-second push wakeups; returns False if server doesn't support IDLE."""
-        try:
-            tag = conn._new_tag()
-            cmd = tag + b" IDLE\r\n"
-            conn.send(cmd)
-            # Wait for "+ idling" continuation line
-            line = conn.readline()
-            if not line.startswith(b"+"):
-                return False
+    @staticmethod
+    def _parse_exists_seq(line: bytes) -> int:
+        m = re.search(rb"\*\s+(\d+)\s+EXISTS\b", line, re.IGNORECASE)
+        return int(m.group(1)) if m else 0
 
+    def _idle_wait(self, conn: imaplib.IMAP4_SSL, timeout_sec: float = 2.0) -> tuple[bool, int, str]:
+        """RFC 2177 IMAP IDLE with a short 2.0s flush heartbeat so Gmail's IDLE batching never causes 15s stalls.
+        Returns (idle_supported, exists_seq_seen, wake_source)."""
+        tag = conn._new_tag()
+        conn.send(tag + b" IDLE\r\n")
+        exists_seq = 0
+        wake_source = ""
+
+        # Read until "+ idling" (safely absorbing any untagged * EXISTS lines that arrived just before IDLE)
+        while True:
+            line = conn.readline()
+            if not line:
+                raise ConnectionError("IMAP socket closed")
+            if line.startswith(b"+"):
+                break
+            if line.startswith(tag):
+                return False, 0, ""
+            up = line.upper()
+            if b"BYE" in up:
+                raise ConnectionError("IMAP server sent BYE")
+            seq = self._parse_exists_seq(line)
+            if seq:
+                exists_seq = max(exists_seq, seq)
+                wake_source = "pre_idle"
+
+        if not exists_seq:
             deadline = time.time() + timeout_sec
             sock = conn.socket()
             while not self._stop_evt.is_set() and time.time() < deadline:
-                remain = min(1.0, max(0.1, deadline - time.time()))
+                remain = min(0.25, max(0.05, deadline - time.time()))
                 has_data = bool(getattr(sock, "pending", lambda: 0)())
                 if not has_data:
                     rlist, _, _ = select.select([sock], [], [], remain)
@@ -414,50 +468,104 @@ class EmailOtpWatcher:
                     up = resp.upper()
                     if b"BYE" in up:
                         raise ConnectionError("IMAP server sent BYE")
-                    # Wake immediately on "* <N> EXISTS"
-                    if b"EXISTS" in up:
+                    seq = self._parse_exists_seq(resp)
+                    if seq:
+                        exists_seq = max(exists_seq, seq)
+                        wake_source = "idle_push"
                         break
 
-            # Exit IDLE cleanly
-            conn.send(b"DONE\r\n")
-            while True:
-                resp = conn.readline()
-                if not resp or resp.startswith(tag):
-                    break
-            return True
-        except Exception:
-            raise
+        # Exit IDLE cleanly and catch any * EXISTS flushed right on DONE
+        conn.send(b"DONE\r\n")
+        while True:
+            resp = conn.readline()
+            if not resp:
+                raise ConnectionError("IMAP socket closed during DONE")
+            if resp.startswith(tag):
+                break
+            seq = self._parse_exists_seq(resp)
+            if seq:
+                exists_seq = max(exists_seq, seq)
+                if not wake_source:
+                    wake_source = "done_flush"
+        return True, exists_seq, wake_source
 
     def _run_loop(self, addr: str, pwd: str, host: str, port: int) -> None:
-        backoff = 3.0
+        backoff = 2.0
         last_uid = 0
         while not self._stop_evt.is_set():
             conn: imaplib.IMAP4_SSL | None = None
             try:
                 ctx = ssl.create_default_context()
-                conn = imaplib.IMAP4_SSL(host, port, ssl_context=ctx, timeout=15)
+                conn = imaplib.IMAP4_SSL(host, port, ssl_context=ctx, timeout=12)
                 conn.login(addr, pwd)
-                conn.select("INBOX", readonly=True)
+                typ, sel_data = conn.select("INBOX", readonly=True)
+                last_exists = 0
+                if typ == "OK" and sel_data and sel_data[0]:
+                    try:
+                        last_exists = int(sel_data[0])
+                    except ValueError:
+                        last_exists = 0
                 self.connected = True
                 self.last_error = ""
-                backoff = 3.0
+                backoff = 2.0
 
                 if last_uid == 0:
                     last_uid = self._get_latest_uid(conn)
                 else:
-                    last_uid = self._check_new_messages(conn, last_uid)
+                    last_uid = self._check_new_messages(conn, last_uid, wake_source="reconnect")
 
                 idle_supported = True
+                last_safety_sync = time.time()
                 while not self._stop_evt.is_set():
+                    exists_seq = 0
+                    wake_source = ""
                     if idle_supported:
-                        idle_supported = self._idle_wait(conn, timeout_sec=25.0)
+                        idle_supported, exists_seq, wake_source = self._idle_wait(conn, timeout_sec=2.0)
                     else:
-                        if self._stop_evt.wait(4.0):
+                        if self._stop_evt.wait(1.5):
                             break
-                        conn.noop()
+
                     if self._stop_evt.is_set():
                         break
-                    last_uid = self._check_new_messages(conn, last_uid)
+
+                    # If IDLE timed out quietly, a lightweight NOOP (~50ms) forces Gmail to flush any batched EXISTS!
+                    if not exists_seq:
+                        conn.untagged_responses.pop("EXISTS", None)
+                        conn.noop()
+                        ex_vals = conn.untagged_responses.pop("EXISTS", None) or []
+                        for raw_v in ex_vals:
+                            try:
+                                v = int(raw_v)
+                                if v > last_exists:
+                                    exists_seq = max(exists_seq, v)
+                                    wake_source = "noop_flush"
+                            except (TypeError, ValueError):
+                                pass
+
+                    if exists_seq > last_exists:
+                        if exists_seq == last_exists + 1:
+                            # 1-RTT fast path for single new OTP email!
+                            new_uid = self._fetch_seq_fast(conn, exists_seq, last_uid, wake_source)
+                            if new_uid > last_uid:
+                                last_uid = new_uid
+                            else:
+                                last_uid = self._check_new_messages(conn, last_uid, wake_source=wake_source)
+                        else:
+                            last_uid = self._check_new_messages(conn, last_uid, wake_source=wake_source)
+                        last_exists = exists_seq
+                        last_safety_sync = time.time()
+                    elif exists_seq and wake_source in ("idle_push", "pre_idle", "done_flush"):
+                        # Handle delete+new-arrival within the same 2s window where count stayed equal
+                        last_uid = self._check_new_messages(conn, last_uid, wake_source=wake_source)
+                        last_exists = exists_seq
+                        last_safety_sync = time.time()
+                    elif exists_seq and exists_seq < last_exists:
+                        # Mailbox shrunk (user deleted/archived emails)
+                        last_exists = exists_seq
+                    elif (time.time() - last_safety_sync) >= 15.0:
+                        # Periodic safety check for servers that don't always emit EXISTS
+                        last_uid = self._check_new_messages(conn, last_uid, wake_source="safety_sync")
+                        last_safety_sync = time.time()
             except Exception as exc:
                 self.connected = False
                 self.last_error = str(exc)[:180]
