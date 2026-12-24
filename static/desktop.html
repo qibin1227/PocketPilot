@@ -34,6 +34,22 @@
     ol { margin:8px 0 14px; padding-left:18px; color:var(--muted); font-size:13px; line-height:1.6; }
     code { background:var(--card2); padding:2px 6px; border-radius:6px; color:var(--accent); }
     .msg { font-size:13px; margin-top:8px; min-height:18px; }
+    .mod-grid { display:grid; grid-template-columns:repeat(2,1fr); gap:10px; margin-top:12px; }
+    @media(max-width:640px){ .mod-grid{ grid-template-columns:1fr; } }
+    .mod-item { background:var(--card2); border:1px solid var(--border); border-radius:14px; padding:12px; display:flex; align-items:flex-start; justify-content:space-between; gap:10px; }
+    .mod-item.off { opacity:0.58; }
+    .mod-meta { min-width:0; flex:1; }
+    .mod-title { font-size:13px; font-weight:700; display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+    .mod-badge { font-size:10px; padding:2px 7px; border-radius:999px; background:rgba(56,189,248,0.14); color:var(--accent); font-weight:600; }
+    .mod-badge.warn { background:rgba(251,191,36,0.16); color:var(--amber); }
+    .mod-desc { font-size:11px; color:var(--muted); margin-top:4px; line-height:1.4; }
+    .switch { position:relative; display:inline-block; width:42px; height:24px; flex-shrink:0; margin-top:2px; }
+    .switch input { opacity:0; width:0; height:0; }
+    .slider-sw { position:absolute; cursor:pointer; inset:0; background:#334155; border-radius:999px; transition:0.2s; }
+    .slider-sw:before { position:absolute; content:""; height:18px; width:18px; left:3px; bottom:3px; background:#fff; border-radius:50%; transition:0.2s; }
+    .switch input:checked + .slider-sw { background:linear-gradient(135deg,#0ea5e9,#34d399); }
+    .switch input:checked + .slider-sw:before { transform:translateX(18px); }
+    .hidden { display:none !important; }
   </style>
 </head>
 <body>
@@ -64,12 +80,24 @@
 
       <div style="display:flex;flex-direction:column;gap:16px;">
         <div class="card">
-          <h2 style="margin:0 0 12px;font-size:17px;">Live Engine Status</h2>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <div>
+              <h2 style="margin:0 0 2px;font-size:17px;">🧩 模块与插件开关 · Modules</h2>
+              <div class="sub">按需开关功能（像 PowerToys 一样），关掉后不占后台资源、手机端自动隐藏</div>
+            </div>
+            <div style="font-size:12px;color:var(--ok);font-weight:700;">内存：<span id="stRam">—</span></div>
+          </div>
+          <div id="modulesGrid" class="mod-grid"></div>
+          <div class="msg" id="modMsg"></div>
+        </div>
+
+        <div class="card" id="aiEngineCard">
+          <h2 style="margin:0 0 12px;font-size:17px;">AI & Telegram 状态</h2>
           <div class="status-grid">
             <div class="stat"><div class="stat-k">Local AI (Ollama)</div><div class="stat-v" id="stOllama">Checking...</div></div>
             <div class="stat"><div class="stat-k">Telegram Bridge</div><div class="stat-v" id="stTg">Checking...</div></div>
-            <div class="stat"><div class="stat-k">PocketPilot RAM</div><div class="stat-v ok" id="stRam">—</div></div>
             <div class="stat"><div class="stat-k">Active AI Brain</div><div class="stat-v" id="stBrain">—</div></div>
+            <div class="stat"><div class="stat-k">Mode</div><div class="stat-v ok" id="stMode">Modular v2.0</div></div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button class="btn" onclick="wakeOllama()">⚡ Wake Ollama</button>
@@ -77,7 +105,7 @@
           </div>
         </div>
 
-        <div class="card">
+        <div class="card" id="tgSetupCard">
           <h2 style="margin:0 0 4px;font-size:17px;">2. Control Anywhere via Telegram (60-Sec Setup)</h2>
           <div class="sub">Works on 4G/5G/Campus Wi-Fi with zero VPN needed — locked strictly to your account</div>
           <ol>
@@ -90,7 +118,7 @@
           <div class="msg" id="tgMsg"></div>
         </div>
 
-        <div class="card">
+        <div class="card" id="airdropDirCard">
           <h2 style="margin:0 0 4px;font-size:17px;">🪂 AirDrop (Send to PC) 文件接收目录</h2>
           <div class="sub">手机点分享 → <code>Send to PC</code> 传来的原图、视频、PDF 会 100% 无损存到这里（可随时自定义文件夹！）</div>
           <div class="url-pill" id="dropDirVal" style="margin:10px 0;text-align:left;font-size:12px;">Loading...</div>
@@ -135,7 +163,91 @@
       if (dd && d.config.drop_dir) dd.textContent = d.config.drop_dir;
       const chk = document.getElementById('autoOpenDropChk');
       if (chk) chk.checked = d.config.send_auto_open_folder !== false;
+      renderModulesPanel(d.modules || [], d.enabled_modules || {});
       loadQuickLinks();
+    }
+
+    function renderModulesPanel(mods, enabledMap) {
+      const grid = document.getElementById('modulesGrid');
+      if (!grid) return;
+      grid.innerHTML = mods.map((m) => {
+        const badge = m.installed
+          ? `<span class="mod-badge">${m.size_hint}</span>`
+          : `<span class="mod-badge warn">未装依赖 (${m.size_hint})</span>`;
+        const ctrl = m.installed
+          ? `<label class="switch"><input type="checkbox" ${m.enabled ? 'checked' : ''} onchange="toggleModule('${m.id}', this.checked)"><span class="slider-sw"></span></label>`
+          : `<button class="btn btn-primary" style="padding:6px 10px;font-size:11px;white-space:nowrap;" onclick="installModule('${m.id}', this)">📦 安装</button>`;
+        return `
+          <div class="mod-item ${m.enabled ? '' : 'off'}">
+            <div class="mod-meta">
+              <div class="mod-title"><span>${m.icon}</span><span>${m.zh_name}</span>${badge}</div>
+              <div class="mod-desc">${m.zh_desc}</div>
+            </div>
+            ${ctrl}
+          </div>`;
+      }).join('');
+
+      const aiOn = !!enabledMap.ai;
+      const adOn = !!enabledMap.airdrop;
+      document.getElementById('aiEngineCard')?.classList.toggle('hidden', !aiOn);
+      document.getElementById('tgSetupCard')?.classList.toggle('hidden', !aiOn);
+      document.getElementById('airdropDirCard')?.classList.toggle('hidden', !adOn);
+    }
+
+    async function toggleModule(modId, enabled) {
+      const msg = document.getElementById('modMsg');
+      msg.textContent = '正在更新模块状态...';
+      msg.style.color = '#fbbf24';
+      try {
+        const r = await fetch('/api/modules/toggle', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ module_id: modId, enabled })
+        });
+        const d = await r.json();
+        if (d.ok) {
+          msg.textContent = enabled ? `✅ 已开启模块：${modId}` : `⏸ 已关闭模块：${modId}（已释放后台并隐藏对应入口）`;
+          msg.style.color = '#34d399';
+          loadInfo();
+        } else {
+          msg.textContent = '⚠️ ' + (d.detail || d.error || '切换失败');
+          msg.style.color = '#fb7185';
+        }
+      } catch (e) {
+        msg.textContent = '⚠️ ' + e.message;
+        msg.style.color = '#fb7185';
+      }
+    }
+
+    async function installModule(modId, btn) {
+      const msg = document.getElementById('modMsg');
+      btn.disabled = true;
+      btn.textContent = '安装中...';
+      msg.textContent = `⏳ 正在按需安装 ${modId} 依赖包，请稍等 15～60 秒...`;
+      msg.style.color = '#fbbf24';
+      try {
+        const r = await fetch('/api/modules/install', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ module_id: modId })
+        });
+        const d = await r.json();
+        if (d.ok) {
+          msg.textContent = `✅ 模块 ${modId} 安装完成并已自动开启！`;
+          msg.style.color = '#34d399';
+          loadInfo();
+        } else {
+          msg.textContent = '⚠️ 安装失败：' + (d.error || d.detail || '未知错误');
+          msg.style.color = '#fb7185';
+          btn.disabled = false;
+          btn.textContent = '📦 安装';
+        }
+      } catch (e) {
+        msg.textContent = '⚠️ ' + e.message;
+        msg.style.color = '#fb7185';
+        btn.disabled = false;
+        btn.textContent = '📦 安装';
+      }
     }
 
     async function pickDropFolder() {

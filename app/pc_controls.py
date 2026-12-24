@@ -11,7 +11,6 @@ from ctypes import wintypes
 from pathlib import Path
 from typing import Any
 
-import mss
 import psutil
 import pyperclip
 from PIL import Image, ImageOps
@@ -289,6 +288,10 @@ def turn_off_display() -> dict[str, Any]:
 
 
 def capture_screenshot_bytes(max_width: int = 1280, quality: int = 72) -> bytes:
+    try:
+        import mss
+    except ImportError as exc:
+        raise RuntimeError("Remote screen module ('mss') is not installed. Enable/install 'remote' in PC Hub.") from exc
     with mss.mss() as sct:
         mon = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
         raw = sct.grab(mon)

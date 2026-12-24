@@ -10,7 +10,10 @@ import time
 from pathlib import Path
 from typing import Any
 
-import httpx
+try:
+    import httpx
+except ImportError:
+    httpx = None  # type: ignore[assignment]
 
 from .config import DB_PATH, load_config
 from .files_docs import (
@@ -370,6 +373,8 @@ Rules:
 # ---------- Ollama Lifecycle Helper ----------
 
 async def ensure_ollama_ready(cfg: dict[str, Any]) -> tuple[bool, str]:
+    if httpx is None:
+        return False, "AI module ('httpx') not installed."
     base = cfg.get("ollama_url", "http://127.0.0.1:11434").rstrip("/")
     try:
         async with httpx.AsyncClient(timeout=2.5) as client:
@@ -401,6 +406,8 @@ async def ensure_ollama_ready(cfg: dict[str, Any]) -> tuple[bool, str]:
 
 
 async def list_ollama_models(cfg: dict[str, Any]) -> list[str]:
+    if httpx is None:
+        return []
     base = cfg.get("ollama_url", "http://127.0.0.1:11434").rstrip("/")
     try:
         async with httpx.AsyncClient(timeout=2.5) as client:

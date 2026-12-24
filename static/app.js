@@ -2,6 +2,7 @@ let authToken = localStorage.getItem('pp_token') || '';
 let selectedPdfs = new Set();
 let currentBrowseDir = '';
 let lastNotifId = '';
+let enabledModules = { clipboard: true, otp: true, airdrop: true, remote: true, files: true, ai: true };
 
 function authHeaders(extra = {}) {
   const h = { ...extra };
@@ -111,9 +112,9 @@ document.querySelectorAll('.nav-btn').forEach((btn) => {
     const tab = btn.dataset.tab;
     document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b === btn));
     document.querySelectorAll('.tab-pane').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + tab));
-    if (tab === 'remote') refreshLiveScreen();
+    if (tab === 'remote' && enabledModules.remote) refreshLiveScreen();
     if (tab === 'system') { refreshVitals(); loadSettings(); }
-    if (tab === 'files' && !currentBrowseDir) browseFolder('');
+    if (tab === 'files' && enabledModules.files && !currentBrowseDir) browseFolder('');
   });
 });
 
@@ -150,9 +151,71 @@ function dismissInstallBanner() {
   if (b) b.classList.add('hidden');
 }
 
+function applyEnabledModules(en, modList = null) {
+  enabledModules = { ...enabledModules, ...(en || {}) };
+  const showRemote = !!enabledModules.remote;
+  const showFilesTab = !!(enabledModules.files || enabledModules.clipboard || enabledModules.airdrop);
+  const showAi = !!enabledModules.ai;
+
+  const btnRemote = document.querySelector('.nav-btn[data-tab="remote"]');
+  const btnFiles = document.querySelector('.nav-btn[data-tab="files"]');
+  const btnChat = document.querySelector('.nav-btn[data-tab="chat"]');
+  if (btnRemote) btnRemote.classList.toggle('hidden', !showRemote);
+  if (btnFiles) btnFiles.classList.toggle('hidden', !showFilesTab);
+  if (btnChat) btnChat.classList.toggle('hidden', !showAi);
+
+  document.getElementById('openLiveBtn')?.classList.toggle('hidden', !showAi);
+  document.getElementById('providerPill')?.classList.toggle('hidden', !showAi);
+  document.getElementById('cardClipboard')?.classList.toggle('hidden', !enabledModules.clipboard);
+  document.getElementById('cardUploadDrop')?.classList.toggle('hidden', !(enabledModules.files || enabledModules.airdrop));
+  document.getElementById('btnPhotosPdf')?.classList.toggle('hidden', !enabledModules.files);
+  document.getElementById('rowRecentPdf')?.classList.toggle('hidden', !enabledModules.files);
+  document.getElementById('cardFileFinder')?.classList.toggle('hidden', !enabledModules.files);
+  document.getElementById('secTgSettings')?.classList.toggle('hidden', !showAi);
+
+  // If current active tab was just disabled, automatically switch to first visible tab
+  const curBtn = document.querySelector('.nav-btn.active');
+  if (!curBtn || curBtn.classList.contains('hidden')) {
+    const firstVis = document.querySelector('.nav-btn:not(.hidden)');
+    if (firstVis) firstVis.click();
+  }
+
+  // Render mobile module toggles inside ⚙️ Settings drawer
+  const mBox = document.getElementById('mobileModulesList');
+  if (mBox && Array.isArray(modList)) {
+    mBox.innerHTML = modList.map((m) => `
+      <div class="list-item">
+        <div class="list-item-main">
+          <div class="list-item-name">${m.icon} ${escapeHtml(m.zh_name)} ${m.installed ? '' : '<span style="color:var(--amber);font-size:11px;">(未装依赖)</span>'}</div>
+          <div class="list-item-sub">${escapeHtml(m.zh_desc)}</div>
+        </div>
+        ${m.installed
+          ? `<button class="btn btn-sm ${m.enabled ? 'btn-emerald' : ''}" onclick="toggleMobileModule('${m.id}', ${!m.enabled})">${m.enabled ? '已开' : '已关'}</button>`
+          : '<span style="font-size:11px;color:var(--muted);">请在电脑端安装</span>'}
+      </div>
+    `).join('');
+  }
+}
+
+async function toggleMobileModule(modId, enabled) {
+  const d = await api('/api/modules/toggle', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ module_id: modId, enabled }),
+  });
+  if (d.ok) {
+    showToast(enabled ? `✅ 已开启 ${modId}` : `⏸ 已关闭 ${modId}`);
+    await loadSettings();
+  }
+}
+
 async function bootApp() {
   checkInstallBanner();
-  await Promise.all([loadChatHistory(), loadSettings(), loadQuickFolders(), refreshVitals()]);
+  await loadSettings();
+  const tasks = [refreshVitals()];
+  if (enabledModules.ai) tasks.push(loadChatHistory());
+  if (enabledModules.files) tasks.push(loadQuickFolders());
+  await Promise.all(tasks);
   initTrackpad();
   setInterval(pollApprovalsAndNotifications, 6000);
 }
@@ -750,6 +813,7 @@ async function cancelReminder(id) {
 async function loadSettings() {
   const d = await api('/api/settings');
   const c = d.config;
+  if (d.enabled_modules) applyEnabledModules(d.enabled_modules, d.modules);
   document.getElementById('cfgProvider').value = c.ai_provider || 'ollama';
   document.getElementById('cfgOllamaModel').value = c.ollama_model || 'qwen2.5:3b';
   document.getElementById('providerPill').textContent = c.ai_provider === 'ollama' ? `Ollama · ${c.ollama_model}` : c.ai_provider.toUpperCase();

@@ -70,6 +70,13 @@ from .pc_controls import (
     smart_sync_clipboard,
     start_clipboard_watcher,
 )
+from .modules import (
+    get_enabled_modules,
+    install_module_packages,
+    is_module_active,
+    list_modules_status,
+    set_module_enabled,
+)
 from .safety import approval_gate
 from .telegram_bot import telegram_bridge
 from .voice import transcribe_audio_file
@@ -78,13 +85,24 @@ from .watcher import watcher_manager
 STATIC_DIR = BASE_DIR / "static"
 
 
+def _require_module(mod_id: str, cfg: dict | None = None) -> None:
+    if not is_module_active(mod_id, cfg):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Module '{mod_id}' is disabled. Enable it in PocketPilot PC Hub → Modules.",
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
-    load_config()
-    start_clipboard_watcher()
-    await watcher_manager.start()
-    await telegram_bridge.start_if_enabled()
+    cfg = load_config()
+    if is_module_active("clipboard", cfg):
+        start_clipboard_watcher()
+    if is_module_active("remote", cfg) or is_module_active("ai", cfg):
+        await watcher_manager.start()
+    if is_module_active("ai", cfg):
+        await telegram_bridge.start_if_enabled()
     yield
     await telegram_bridge.stop()
     await watcher_manager.stop()
@@ -208,6 +226,15 @@ class TelegramDetectBody(BaseModel):
     bot_token: str
 
 
+class ModuleToggleBody(BaseModel):
+    module_id: str
+    enabled: bool
+
+
+class ModuleInstallBody(BaseModel):
+    module_id: str
+
+
 # ---------- Pages ----------
 
 @app.get("/", response_class=HTMLResponse)
@@ -278,7 +305,8 @@ async def get_qr_png(request: Request, cfg: dict = Depends(require_auth)):
 async def desktop_info(request: Request, cfg: dict = Depends(require_auth)):
     lan_ip = get_lan_ip()
     port = cfg.get("port", 8765)
-    ollama_models = await list_ollama_models(cfg)
+    ai_on = is_module_active("ai", cfg)
+    ollama_models = await list_ollama_models(cfg) if ai_on else []
     proc = psutil.Process(os.getpid())
     return {
         "ok": True,
@@ -290,20 +318,65 @@ async def desktop_info(request: Request, cfg: dict = Depends(require_auth)):
         "pocketpilot_ram_mb": round(proc.memory_info().rss / (1024 * 1024), 1),
         "ollama_online": len(ollama_models) > 0,
         "ollama_models": ollama_models,
-        "telegram": telegram_bridge.status(),
+        "telegram": telegram_bridge.status() if ai_on else {"enabled": False, "running": False},
+        "modules": list_modules_status(cfg),
+        "enabled_modules": get_enabled_modules(cfg),
         "config": get_public_config(cfg),
     }
+
+
+# ---------- Modular Plugin Manager ----------
+
+@app.get("/api/modules")
+async def api_list_modules(cfg: dict = Depends(require_auth)):
+    return {"ok": True, "modules": list_modules_status(cfg), "enabled": get_enabled_modules(cfg)}
+
+
+@app.post("/api/modules/toggle")
+async def api_toggle_module(body: ModuleToggleBody, cfg: dict = Depends(require_auth)):
+    res = set_module_enabled(body.module_id, body.enabled)
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error", "Invalid module"))
+    # Dynamically start/stop background services without requiring a restart!
+    if body.module_id == "clipboard" and body.enabled:
+        start_clipboard_watcher()
+    if body.module_id == "ai":
+        if body.enabled:
+            await telegram_bridge.start_if_enabled()
+        else:
+            await telegram_bridge.stop()
+    if body.module_id in ("remote", "ai"):
+        cur = load_config()
+        if is_module_active("remote", cur) or is_module_active("ai", cur):
+            await watcher_manager.start()
+        else:
+            await watcher_manager.stop()
+    return res
+
+
+@app.post("/api/modules/install")
+async def api_install_module(body: ModuleInstallBody, request: Request, cfg: dict = Depends(require_auth)):
+    if not is_local_request(request):
+        raise HTTPException(status_code=403, detail="Installing Python packages is only allowed from the PC Hub.")
+    import asyncio
+
+    res = await asyncio.to_thread(install_module_packages, body.module_id)
+    if res.get("ok") and body.module_id == "ai":
+        await telegram_bridge.start_if_enabled()
+    return res
 
 
 # ---------- AI Agent Chat ----------
 
 @app.get("/api/chat/history")
 async def api_chat_history(cfg: dict = Depends(require_auth)):
+    _require_module("ai", cfg)
     return {"ok": True, "messages": get_chat_history(limit=40), "provider": cfg.get("ai_provider", "ollama")}
 
 
 @app.post("/api/chat/send")
 async def api_chat_send(body: ChatBody, cfg: dict = Depends(require_auth)):
+    _require_module("ai", cfg)
     txt = body.message.strip()
     if not txt:
         raise HTTPException(status_code=400, detail="Message cannot be empty.")
@@ -312,6 +385,7 @@ async def api_chat_send(body: ChatBody, cfg: dict = Depends(require_auth)):
 
 @app.post("/api/chat/clear")
 async def api_chat_clear(cfg: dict = Depends(require_auth)):
+    _require_module("ai", cfg)
     clear_chat_history()
     return {"ok": True}
 
@@ -319,6 +393,7 @@ async def api_chat_clear(cfg: dict = Depends(require_auth)):
 @app.post("/api/voice/command")
 async def api_voice_command(audio: UploadFile = File(...), cfg: dict = Depends(require_auth)):
     """Offline Whisper voice-to-action endpoint for Live Voice fallback on any phone browser."""
+    _require_module("ai", cfg)
     import asyncio
 
     tmp_dir = DB_PATH.parent / "voice_tmp"
@@ -365,62 +440,75 @@ async def api_vitals(cfg: dict = Depends(require_auth)):
 
 @app.get("/api/screen/live")
 async def api_live_screen(w: int = Query(default=1080, ge=320, le=1920), q: int = Query(default=68, ge=30, le=90), cfg: dict = Depends(require_auth)):
+    _require_module("remote", cfg)
     raw = capture_screenshot_bytes(max_width=w, quality=q)
     return Response(content=raw, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/control/volume")
 async def api_volume(body: VolumeBody, cfg: dict = Depends(require_auth)):
+    _require_module("remote", cfg)
     return set_volume(body.level, body.mute)
 
 
 @app.post("/api/control/brightness")
 async def api_brightness(body: BrightnessBody, cfg: dict = Depends(require_auth)):
+    _require_module("remote", cfg)
     return set_brightness(body.level)
 
 
 @app.post("/api/control/media")
 async def api_media(body: MediaBody, cfg: dict = Depends(require_auth)):
+    _require_module("remote", cfg)
     return media_action(body.action)
 
 
 @app.post("/api/control/mouse/move")
 async def api_mouse_move(body: MouseMoveBody, cfg: dict = Depends(require_auth)):
+    _require_module("remote", cfg)
     return mouse_move_relative(body.dx, body.dy)
 
 
 @app.post("/api/control/mouse/click")
 async def api_mouse_click(body: MouseClickBody, cfg: dict = Depends(require_auth)):
+    _require_module("remote", cfg)
     return mouse_click(body.button, body.double)
 
 
 @app.post("/api/control/mouse/scroll")
 async def api_mouse_scroll(body: MouseScrollBody, cfg: dict = Depends(require_auth)):
+    _require_module("remote", cfg)
     return mouse_scroll(body.delta)
 
 
 @app.post("/api/control/keyboard/type")
 async def api_kb_type(body: KeyboardTypeBody, cfg: dict = Depends(require_auth)):
+    _require_module("remote", cfg)
     return keyboard_type_text(body.text, body.press_enter)
 
 
 @app.post("/api/control/keyboard/key")
 async def api_kb_key(body: KeyboardKeyBody, cfg: dict = Depends(require_auth)):
+    _require_module("remote", cfg)
     return keyboard_press_key(body.key)
 
 
 @app.post("/api/control/open")
 async def api_open(body: OpenBody, cfg: dict = Depends(require_auth)):
+    if not (is_module_active("remote", cfg) or is_module_active("airdrop", cfg)):
+        _require_module("remote", cfg)
     return open_app_or_url(body.target, body.args)
 
 
 @app.post("/api/control/scene")
 async def api_scene(body: SceneBody, cfg: dict = Depends(require_auth)):
+    _require_module("remote", cfg)
     return run_scene(body.scene)
 
 
 @app.post("/api/control/power")
 async def api_power(body: PowerBody, cfg: dict = Depends(require_auth)):
+    _require_module("remote", cfg)
     act = body.action.strip().lower()
     if act in ("lock", "display_off", "cancel_shutdown"):
         return power_action(act, body.delay_minutes)
@@ -450,11 +538,13 @@ async def api_kill(body: KillBody, cfg: dict = Depends(require_auth)):
 
 @app.get("/api/clipboard")
 async def api_clip_get(cfg: dict = Depends(require_auth)):
+    _require_module("clipboard", cfg)
     return get_clipboard()
 
 
 @app.post("/api/clipboard")
 async def api_clip_set(body: ClipboardBody, cfg: dict = Depends(require_auth)):
+    _require_module("clipboard", cfg)
     return set_clipboard(body.text)
 
 
@@ -497,11 +587,13 @@ async def api_deny(action_id: str, cfg: dict = Depends(require_auth)):
 
 @app.get("/api/files/quick")
 async def api_quick_folders(cfg: dict = Depends(require_auth)):
+    _require_module("files", cfg)
     return {"ok": True, "folders": get_quick_folders()}
 
 
 @app.get("/api/files/list")
 async def api_list_files(path: str = Query(default=""), cfg: dict = Depends(require_auth)):
+    _require_module("files", cfg)
     try:
         return list_directory(path or None)
     except PermissionError as exc:
@@ -510,11 +602,13 @@ async def api_list_files(path: str = Query(default=""), cfg: dict = Depends(requ
 
 @app.get("/api/files/search")
 async def api_search_files(q: str = Query(default=""), ext: str = Query(default=""), cfg: dict = Depends(require_auth)):
+    _require_module("files", cfg)
     return {"ok": True, "results": search_files(q, ext, max_results=20)}
 
 
 @app.get("/api/files/download")
 async def api_download_file(path: str = Query(...), cfg: dict = Depends(require_auth)):
+    _require_module("files", cfg)
     try:
         p = is_safe_path(path)
     except PermissionError as exc:
@@ -532,6 +626,8 @@ async def api_upload_files(
     pdf_name: str = Form(default=""),
     cfg: dict = Depends(require_auth),
 ):
+    if not (is_module_active("files", cfg) or is_module_active("airdrop", cfg)):
+        _require_module("files", cfg)
     dest = Path(cfg.get("drop_dir", str(DROP_DIR)))
     if target_dir.strip():
         try:
@@ -570,16 +666,19 @@ async def api_upload_files(
 
 @app.post("/api/pdf/merge")
 async def api_pdf_merge(body: PdfMergeBody, cfg: dict = Depends(require_auth)):
+    _require_module("files", cfg)
     return merge_pdfs(body.paths, body.output_name)
 
 
 @app.post("/api/pdf/compress")
 async def api_pdf_compress(body: PdfCompressBody, cfg: dict = Depends(require_auth)):
+    _require_module("files", cfg)
     return compress_pdf(body.path, body.output_name)
 
 
 @app.post("/api/pdf/from-photos")
 async def api_pdf_from_photos(body: PhotosPdfBody, cfg: dict = Depends(require_auth)):
+    _require_module("files", cfg)
     paths = body.paths if body.paths else recent_drop_images(minutes=180)
     if not paths:
         return {"ok": False, "error": "No photos selected or recently uploaded to PocketPilot Drop."}
@@ -588,6 +687,7 @@ async def api_pdf_from_photos(body: PhotosPdfBody, cfg: dict = Depends(require_a
 
 @app.get("/api/files/read")
 async def api_read_doc(path: str = Query(...), cfg: dict = Depends(require_auth)):
+    _require_module("files", cfg)
     return read_document_text(path, max_chars=8000)
 
 
@@ -624,12 +724,15 @@ async def api_reminder_cancel(rid: str, cfg: dict = Depends(require_auth)):
 
 @app.get("/api/settings")
 async def api_get_settings(cfg: dict = Depends(require_auth)):
-    models = await list_ollama_models(cfg)
+    ai_on = is_module_active("ai", cfg)
+    models = await list_ollama_models(cfg) if ai_on else []
     return {
         "ok": True,
         "config": get_public_config(cfg),
+        "modules": list_modules_status(cfg),
+        "enabled_modules": get_enabled_modules(cfg),
         "ollama_models": models,
-        "telegram": telegram_bridge.status(),
+        "telegram": telegram_bridge.status() if ai_on else {"enabled": False, "running": False},
     }
 
 
@@ -731,6 +834,7 @@ async def api_desktop_open_drop_folder(request: Request, cfg: dict = Depends(req
 
 @app.post("/api/ollama/wake")
 async def api_ollama_wake(cfg: dict = Depends(require_auth)):
+    _require_module("ai", cfg)
     ok, msg = await ensure_ollama_ready(cfg)
     models = await list_ollama_models(cfg) if ok else []
     return {"ok": ok, "status": msg, "models": models}
@@ -738,6 +842,7 @@ async def api_ollama_wake(cfg: dict = Depends(require_auth)):
 
 @app.post("/api/telegram/detect")
 async def api_tg_detect(body: TelegramDetectBody, cfg: dict = Depends(require_auth)):
+    _require_module("ai", cfg)
     return await telegram_bridge.detect_my_user_id(body.bot_token)
 
 
@@ -754,7 +859,8 @@ def _verify_quick_key(k: str) -> dict:
 @app.post("/q/clip/sync")
 async def quick_clip_smart_sync(request: Request, k: str = Query(...), text: str | None = Query(default=None)):
     """Smart 1-gesture bidirectional clipboard sync accepting JSON, Form, File/raw text, or query param."""
-    _verify_quick_key(k)
+    cfg = _verify_quick_key(k)
+    _require_module("clipboard", cfg)
     phone_txt = text
     ctype = (request.headers.get("content-type") or "").lower()
     if phone_txt is None:
@@ -811,7 +917,8 @@ async def quick_clip_smart_sync(request: Request, k: str = Query(...), text: str
 @app.get("/q/clip")
 async def quick_clip_get(k: str = Query(...)):
     """Return laptop clipboard: PNG image if screenshot/image copied (Win+Shift+S), else UTF-8 text!"""
-    _verify_quick_key(k)
+    cfg = _verify_quick_key(k)
+    _require_module("clipboard", cfg)
     res = get_clipboard_smart()
     try:
         with open(DB_PATH.parent / "clip_sync.log", "a", encoding="utf-8") as lf:
@@ -917,7 +1024,8 @@ def _parse_shot_freshness(shot_time_str: str) -> tuple[bool, float | None]:
 async def quick_clip_set(request: Request, k: str = Query(...), text: str | None = Query(default=None)):
     """Copy text OR screenshot/photo from iPhone straight into laptop Ctrl+V clipboard.
     Supports both single-field (Form/JSON/File/query) AND Smart 2-in-1 Form (clip + shot + optional shot_time)."""
-    _verify_quick_key(k)
+    cfg = _verify_quick_key(k)
+    _require_module("clipboard", cfg)
     import hashlib
 
     raw_bytes: bytes = b""
@@ -1069,7 +1177,8 @@ async def quick_otp_receive(
     sender: str | None = Query(default=None),
 ):
     """Receive an SMS OTP from iPhone background Automation, extract 4-8 digit code, copy to PC Ctrl+V & show Windows toast."""
-    _verify_quick_key(k)
+    cfg = _verify_quick_key(k)
+    _require_module("otp", cfg)
     msg_text = (text or "").strip()
     sender_hint = (sender or "").strip()
     ctype = (request.headers.get("content-type") or "").lower()
@@ -1357,6 +1466,7 @@ async def quick_send_to_pc(
     - 1 or more photos/videos/PDFs/files -> save 100% lossless to customizable drop_dir + desktop toast + auto-open folder!
     - Plain text -> copy straight to laptop Ctrl+V + desktop toast!"""
     cfg = _verify_quick_key(k)
+    _require_module("airdrop", cfg)
     dest = Path(cfg.get("drop_dir", str(DROP_DIR))).expanduser()
     auto_open = bool(cfg.get("send_auto_open_folder", True))
     ctype = (request.headers.get("content-type") or "").lower()
@@ -1570,7 +1680,8 @@ async def quick_open_url(request: Request, k: str = Query(...), u: str | None = 
 @app.get("/q/screen")
 async def quick_screen(k: str = Query(...), w: int = Query(default=1280, ge=320, le=1920)):
     """Return live laptop screenshot as raw JPEG for iPhone Shortcut 'Quick Look'."""
-    _verify_quick_key(k)
+    cfg = _verify_quick_key(k)
+    _require_module("remote", cfg)
     raw = capture_screenshot_bytes(max_width=w, quality=72)
     return Response(content=raw, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
@@ -1579,7 +1690,8 @@ async def quick_screen(k: str = Query(...), w: int = Query(default=1280, ge=320,
 @app.post("/q/goodnight")
 async def quick_goodnight(k: str = Query(...), mins: int = Query(default=30, ge=1, le=240)):
     """Toggle Goodnight Auto-Sleep: ON (20% bright, 10% vol, sleep in 30m) <-> OFF (cancel timer)."""
-    _verify_quick_key(k)
+    cfg = _verify_quick_key(k)
+    _require_module("remote", cfg)
     # Check if an active goodnight sleep timer already exists -> toggle OFF
     existing = [rid for rid, r in watcher_manager.reminders.items() if r.get("action") == "sleep"]
     if existing:
@@ -1599,7 +1711,8 @@ async def quick_goodnight(k: str = Query(...), mins: int = Query(default=30, ge=
 @app.post("/q/{action}")
 async def quick_trigger(action: str, k: str = Query(...), v: int | None = Query(default=None)):
     """Ultra-fast 1-tap endpoint for iOS Control Center Shortcuts, Siri, and Android Quick Settings Tiles."""
-    _verify_quick_key(k)
+    cfg = _verify_quick_key(k)
+    _require_module("remote", cfg)
     a = action.strip().lower()
     if a in ("bed", "movie", "bed_movie"):
         return run_scene("bed_movie")
@@ -1635,21 +1748,31 @@ async def api_quick_links(request: Request, cfg: dict = Depends(require_auth)):
     mode = "Tailscale (全球 4G/5G/任意Wi-Fi 通用)" if ts_ip else "家庭局域网 Wi-Fi"
     base = f"http://{host}:{cfg.get('port', 8765)}"
     k = cfg["pair_token"]
-    items = [
-        {"name": "⚡ 智能双向剪贴板同步 (敲三下1键包办双向!)", "url": f"{base}/q/clip/sync?k={k}"},
-        {"name": "📋 Copy From PC — 电脑文字/截图 → 贴手机 (GET)", "url": f"{base}/q/clip?k={k}"},
-        {"name": "📋 Paste To PC — 手机文字/截图 → 电脑Ctrl+V (POST Form)", "url": f"{base}/q/clip?k={k}"},
-        {"name": "📩 短信验证码自动进电脑 Ctrl+V (iPhone 后台 Automation POST)", "url": f"{base}/q/otp?k={k}"},
-        {"name": "🪂 Send to PC — 无损 AirDrop 批量原图/视频/文件 + 网页大屏打开 (POST Form)", "url": f"{base}/q/send?k={k}"},
-        {"name": "📺 手机链接 → 电脑大屏打开 (POST Body)", "url": f"{base}/q/open?k={k}"},
-        {"name": "👀 1秒偷看电脑实时屏幕 (GET + Quick Look)", "url": f"{base}/q/screen?k={k}"},
-        {"name": "😴 晚安30分钟定时休眠开关 (再点取消)", "url": f"{base}/q/goodnight?k={k}"},
-        {"name": "🎯 Valo Mode 开关 (满亮+30音+启动 / 退出+恢复)", "url": f"{base}/q/valo?k={k}"},
-        {"name": "🎬 电脑追剧模式 (亮度30% + 音量10%)", "url": f"{base}/q/bed?k={k}"},
-        {"name": "📚 学习专注模式 (亮度70% + 音量15% + Uni文件夹)", "url": f"{base}/q/study?k={k}"},
-        {"name": "⏯ 播放 / 暂停", "url": f"{base}/q/play?k={k}"},
-        {"name": "🔇 电脑静音开关", "url": f"{base}/q/mute?k={k}"},
-        {"name": "🌑 立刻熄屏", "url": f"{base}/q/display_off?k={k}"},
-        {"name": "🔒 静音 + 一键锁屏", "url": f"{base}/q/lock?k={k}"},
-    ]
-    return {"ok": True, "mode": mode, "tailscale_ip": ts_ip, "lan_ip": get_lan_ip(), "items": items}
+    en = get_enabled_modules(cfg)
+    items: list[dict[str, str]] = []
+    if en.get("clipboard"):
+        items.extend([
+            {"module": "clipboard", "name": "📋 Copy From PC — 电脑文字/截图 → 贴手机 (GET)", "url": f"{base}/q/clip?k={k}"},
+            {"module": "clipboard", "name": "📋 Paste To PC — 手机文字/截图 → 电脑Ctrl+V (POST Form)", "url": f"{base}/q/clip?k={k}"},
+        ])
+    if en.get("otp"):
+        items.append(
+            {"module": "otp", "name": "📩 Auto SMS OTP — 短信验证码自动进电脑 Ctrl+V (POST JSON)", "url": f"{base}/q/otp?k={k}"}
+        )
+    if en.get("airdrop"):
+        items.append(
+            {"module": "airdrop", "name": "🪂 Send to PC — 无损 AirDrop 原图/视频/PDF + 网页大屏打开 (POST Form)", "url": f"{base}/q/send?k={k}"}
+        )
+    if en.get("remote"):
+        items.extend([
+            {"module": "remote", "name": "👀 1秒偷看电脑实时屏幕 (GET + Quick Look)", "url": f"{base}/q/screen?k={k}"},
+            {"module": "remote", "name": "😴 晚安30分钟定时休眠开关 (再点取消)", "url": f"{base}/q/goodnight?k={k}"},
+            {"module": "remote", "name": "🎯 游戏模式开关 (满亮+30音 / 恢复)", "url": f"{base}/q/valo?k={k}"},
+            {"module": "remote", "name": "🎬 电脑追剧模式 (亮度30% + 音量10%)", "url": f"{base}/q/bed?k={k}"},
+            {"module": "remote", "name": "📚 学习专注模式 (亮度70% + 音量15%)", "url": f"{base}/q/study?k={k}"},
+            {"module": "remote", "name": "⏯ 播放 / 暂停", "url": f"{base}/q/play?k={k}"},
+            {"module": "remote", "name": "🔇 电脑静音开关", "url": f"{base}/q/mute?k={k}"},
+            {"module": "remote", "name": "🌑 立刻熄屏", "url": f"{base}/q/display_off?k={k}"},
+            {"module": "remote", "name": "🔒 静音 + 一键锁屏", "url": f"{base}/q/lock?k={k}"},
+        ])
+    return {"ok": True, "mode": mode, "tailscale_ip": ts_ip, "lan_ip": get_lan_ip(), "enabled_modules": en, "items": items}

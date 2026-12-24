@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any
 
 from PIL import Image
-from pypdf import PdfReader, PdfWriter
 
 from .config import DROP_DIR, USER_HOME, load_config
 
@@ -268,6 +267,10 @@ def read_document_text(query_or_path: str, max_chars: int = 12000) -> dict[str, 
 
     try:
         if ext == ".pdf":
+            try:
+                from pypdf import PdfReader
+            except ImportError:
+                return {"ok": False, "error": "PDF reader ('pypdf') is not installed. Install the 'files' module in PC Hub."}
             reader = PdfReader(str(target))
             meta["pages"] = len(reader.pages)
             for idx, page in enumerate(reader.pages, start=1):
@@ -335,6 +338,10 @@ def _clean_output_pdf_path(output_name: str, default_prefix: str) -> Path:
 
 
 def merge_pdfs(file_paths: list[str], output_name: str = "") -> dict[str, Any]:
+    try:
+        from pypdf import PdfReader, PdfWriter
+    except ImportError:
+        return {"ok": False, "error": "PDF module ('pypdf') is not installed. Install the 'files' module in PC Hub."}
     if len(file_paths) < 2:
         return {"ok": False, "error": "Select at least 2 PDF files to merge."}
     writer = PdfWriter()
@@ -404,6 +411,10 @@ def images_to_pdf(file_paths: list[str], output_name: str = "") -> dict[str, Any
 
 
 def compress_pdf(file_path: str, output_name: str = "") -> dict[str, Any]:
+    try:
+        from pypdf import PdfReader, PdfWriter
+    except ImportError:
+        return {"ok": False, "error": "PDF module ('pypdf') is not installed. Install the 'files' module in PC Hub."}
     p = is_safe_path(file_path)
     if not p.exists() or p.suffix.lower() != ".pdf":
         return {"ok": False, "error": "Target is not a valid PDF file."}

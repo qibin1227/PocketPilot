@@ -192,7 +192,7 @@
 
       <!-- TAB 2: FILES, CLIPBOARD & OFFLINE PDF -->
       <section id="tab-files" class="tab-pane">
-        <div class="card">
+        <div class="card" id="cardClipboard">
           <div class="card-title"><span>📋 双向文字剪贴板</span></div>
           <div class="row" style="margin-bottom:8px;">
             <input id="clipInput" class="input" placeholder="输入文字/链接发到电脑 Ctrl+V..." />
@@ -201,19 +201,19 @@
           <button class="btn btn-sm btn-full" onclick="pullClipboard()">📥 获取电脑剪贴板 → 贴到手机</button>
         </div>
 
-        <div class="card">
+        <div class="card" id="cardUploadDrop">
           <div class="card-title"><span>🪂 传照片/文件到电脑 & 转 PDF</span></div>
           <input id="uploadInput" type="file" multiple class="input" style="margin-bottom:8px;" />
           <div class="grid-2">
             <button class="btn btn-primary btn-sm" onclick="uploadFiles(false)">⬆️ 原画传到电脑</button>
-            <button class="btn btn-emerald btn-sm" onclick="uploadFiles(true)">📚 照片合成 1 个 PDF</button>
+            <button id="btnPhotosPdf" class="btn btn-emerald btn-sm" onclick="uploadFiles(true)">📚 照片合成 1 个 PDF</button>
           </div>
-          <div style="margin-top:8px;">
+          <div id="rowRecentPdf" style="margin-top:8px;">
             <button class="btn btn-sm btn-full" onclick="convertRecentDropPhotos()">✨ 把最近传的照片合并成 PDF</button>
           </div>
         </div>
 
-        <div class="card">
+        <div class="card" id="cardFileFinder">
           <div class="card-title">
             <span>🔍 搜电脑文件下载到手机</span>
             <button id="mergePdfBtn" class="btn btn-emerald btn-sm hidden" onclick="mergeSelectedPdfs()">合并 PDF</button>
@@ -310,7 +310,14 @@
           </div>
         </details>
 
-        <details class="card accordion">
+        <details class="card accordion" open>
+          <summary class="accordion-head">🧩 模块开关（按需启用 / 关闭功能）</summary>
+          <div class="accordion-body">
+            <div id="mobileModulesList"></div>
+          </div>
+        </details>
+
+        <details class="card accordion" id="secAiSettings">
           <summary class="accordion-head">🧠 AI 大脑设置 & 修改 PIN 码</summary>
           <div class="accordion-body">
             <label style="font-size:12px;color:var(--muted);">AI 引擎选择</label>
@@ -330,7 +337,7 @@
           </div>
         </details>
 
-        <details class="card accordion">
+        <details class="card accordion" id="secTgSettings">
           <summary class="accordion-head">✈️ 绑定 Telegram 远程控电脑（4G/5G 可用）</summary>
           <div class="accordion-body">
             <div id="tgStatusLine" style="font-size:12px;color:var(--muted);margin-bottom:8px;">—</div>

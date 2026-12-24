@@ -5,7 +5,10 @@ import time
 from pathlib import Path
 from typing import Any
 
-import httpx
+try:
+    import httpx
+except ImportError:
+    httpx = None  # type: ignore[assignment]
 
 from .ai_agent import run_agent_turn
 from .config import DROP_DIR, load_config, save_config
@@ -57,6 +60,8 @@ class TelegramBridge:
 
     async def start_if_enabled(self) -> None:
         await self.stop()
+        if httpx is None:
+            return
         cfg = load_config()
         if not cfg.get("telegram_enabled"):
             return
@@ -80,6 +85,8 @@ class TelegramBridge:
 
     async def detect_my_user_id(self, bot_token: str, timeout_sec: int = 35) -> dict[str, Any]:
         """Wait for the user to send /start to their bot, then auto-save & lock their numeric User ID."""
+        if httpx is None:
+            return {"ok": False, "error": "AI/Telegram module ('httpx') is not installed. Install the 'ai' module in PC Hub."}
         token = bot_token.strip()
         if not token:
             return {"ok": False, "error": "Please paste your @BotFather token first."}
