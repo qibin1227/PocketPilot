@@ -51,9 +51,10 @@ First, open the **PC Pairing Hub** (`http://127.0.0.1:8765/desktop`) and copy yo
 http://<YOUR_PC_IP>:8765/q/clip?k=<YOUR_SECRET_KEY>
 ```
 
-> 🔗 **1-Click iCloud Shortcut Templates** *(optional — replace with your shared iCloud links once published)*:
-> - `Copy From PC`: *(Add iCloud Shortcut link here)*
-> - `Paste To PC`: *(Add iCloud Shortcut link here)*
+> 🔗 **1-Click Install on iPhone (Recommended — 10 Seconds!):**
+> Just tap each link on your iPhone, paste your `/q/clip?k=...` URL from the PC Pairing Hub when prompted, and tap **Add Shortcut**:
+> - 📥 **[Install `PocketPilot - Copy From PC`](https://www.icloud.com/shortcuts/82885bc316404ec4b30b150a8c8dffbd)** *(PC Text / `Win+Shift+S` Screenshot → iPhone Paste)*
+> - 📤 **[Install `PocketPilot - Paste To PC`](https://www.icloud.com/shortcuts/23e33996d3e74c57a8c197d08159bfb0)** *(Smart 2-in-1: iPhone Text OR Fresh Screenshot → PC `Ctrl+V`)*
 
 ### Or Build in 60 Seconds in Apple Shortcuts
 
